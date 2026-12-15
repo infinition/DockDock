@@ -35,6 +35,7 @@
   "context.rename_drawer": "Renommer le tiroir...",
   "context.delete_drawer": "Supprimer le tiroir",
   "context.add_items": "Ajouter des apps ou dossiers...",
+  "context.add_from_macos_dock": "Ajouter depuis le Dock macOS",
   "context.settings": "Réglages...",
 
   "folder.empty": "Ce dossier est vide",
@@ -73,8 +74,13 @@
   "settings.general.launch_at_login_hint": "Démarre DockDock automatiquement à l'ouverture de macOS.",
   "settings.general.running_indicators": "Afficher les points des apps ouvertes",
   "settings.general.drawer_bar": "Afficher le titre et les points de tiroirs",
+  "settings.general.icloud_sync": "Synchroniser les réglages via iCloud Drive",
+  "settings.general.icloud_sync_active": "Synchronisé via iCloud Drive (DockDock/config.json).",
+  "settings.general.icloud_sync_local": "Enregistré localement dans Application Support.",
+  "settings.general.icloud_sync_unavailable": "iCloud Drive n'est pas disponible sur ce Mac. Stockage local utilisé.",
   "settings.general.reset_defaults": "Réinitialiser par défaut...",
 
+  "settings.appearance.match_native_dock": "Adapter à la taille des icônes du Dock macOS",
   "settings.appearance.icon_size": "Taille des icônes",
   "settings.appearance.magnification": "Agrandissement au survol",
   "settings.appearance.magnification_scale": "Facteur d'agrandissement",

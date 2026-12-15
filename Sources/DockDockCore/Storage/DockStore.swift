@@ -3,6 +3,8 @@ import ServiceManagement
 
 @MainActor
 public final class DockStore: ObservableObject {
+    private static let iCloudSyncDefaultsKey = "DockDock.iCloudSyncEnabled"
+
     @Published public var settings: DockSettings {
         didSet {
             var clamped = settings
@@ -16,6 +18,12 @@ public final class DockStore: ObservableObject {
             }
             if oldValue.launchAtLogin != settings.launchAtLogin {
                 syncLaunchAtLogin(enabled: settings.launchAtLogin)
+            }
+            if oldValue.iCloudSyncEnabled != settings.iCloudSyncEnabled {
+                if !usesCustomConfigURL {
+                    UserDefaults.standard.set(settings.iCloudSyncEnabled, forKey: Self.iCloudSyncDefaultsKey)
+                    refreshCloudWatcher()
+                }
             }
             save()
         }
@@ -44,15 +52,34 @@ public final class DockStore: ObservableObject {
         }
     }
 
-    private let configURL: URL
+    private let localConfigURL: URL
+    private let cloudConfigURL: URL?
+    private let usesCustomConfigURL: Bool
     private let localizer: Localizer
     private var isBootstrapping = true
+    private var lastSelfWriteTimestamp: TimeInterval = 0
+    private var cloudWatcherSource: DispatchSourceFileSystemObject?
+    private var cloudWatcherFD: Int32 = -1
 
-    public init(configURL: URL? = nil, localizer: Localizer = .shared) {
+    public init(configURL: URL? = nil, cloudConfigURL: URL? = nil, localizer: Localizer = .shared) {
         self.localizer = localizer
-        self.configURL = configURL ?? Self.defaultConfigURL()
+        self.usesCustomConfigURL = configURL != nil
+        self.localConfigURL = configURL ?? Self.defaultConfigURL()
+        self.cloudConfigURL = configURL == nil ? (cloudConfigURL ?? Self.defaultICloudConfigURL()) : cloudConfigURL
 
-        if let loaded = Self.loadConfiguration(from: self.configURL) {
+        let prefersICloud: Bool
+        if usesCustomConfigURL {
+            prefersICloud = cloudConfigURL != nil
+        } else if UserDefaults.standard.object(forKey: Self.iCloudSyncDefaultsKey) != nil {
+            prefersICloud = UserDefaults.standard.bool(forKey: Self.iCloudSyncDefaultsKey)
+        } else {
+            prefersICloud = Self.isICloudDriveAvailable
+        }
+
+        if let loaded = Self.loadBestConfiguration(
+            localURL: self.localConfigURL,
+            cloudURL: prefersICloud ? self.cloudConfigURL : nil
+        ) {
             var s = loaded.settings
             s.clamp()
             self.settings = s
@@ -62,7 +89,9 @@ public final class DockStore: ObservableObject {
             self.drawers = loadedDrawers
             self.activeDrawerIndex = max(0, min(loaded.activeDrawerIndex, loadedDrawers.count - 1))
         } else {
-            self.settings = DockSettings()
+            var defaultSettings = DockSettings()
+            defaultSettings.iCloudSyncEnabled = prefersICloud
+            self.settings = defaultSettings
             self.drawers = Self.defaultDrawers(localizer: localizer)
             self.activeDrawerIndex = 0
         }
@@ -70,6 +99,27 @@ public final class DockStore: ObservableObject {
         localizer.setLanguage(self.settings.language)
         self.isBootstrapping = false
         save()
+        refreshCloudWatcher()
+    }
+
+    public func stopCloudWatcher() {
+        if let source = cloudWatcherSource {
+            source.cancel()
+            cloudWatcherSource = nil
+        }
+        cloudWatcherFD = -1
+    }
+
+    public var isICloudAvailable: Bool {
+        if let cloudURL = cloudConfigURL {
+            let root = cloudURL.deletingLastPathComponent().deletingLastPathComponent()
+            return FileManager.default.fileExists(atPath: root.path)
+        }
+        return false
+    }
+
+    public var isUsingICloudSync: Bool {
+        settings.iCloudSyncEnabled && isICloudAvailable && cloudConfigURL != nil
     }
 
     public var activeDrawer: DockDrawer {
@@ -208,16 +258,73 @@ public final class DockStore: ObservableObject {
             drawers: drawers,
             activeDrawerIndex: activeDrawerIndex
         )
-        do {
-            let dir = configURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            let data = try encoder.encode(config)
-            try data.write(to: configURL, options: .atomic)
-        } catch {
-            // Silently ignore disk errors in headless environments
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(config) else { return }
+
+        lastSelfWriteTimestamp = ProcessInfo.processInfo.systemUptime
+        writeDataAtomically(data, to: localConfigURL)
+
+        if isUsingICloudSync, let cloudURL = cloudConfigURL {
+            writeDataAtomically(data, to: cloudURL)
         }
+    }
+
+    private func writeDataAtomically(_ data: Data, to url: URL) {
+        do {
+            let dir = url.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            // Silently ignore disk/cloud write errors when offline or unprivileged
+        }
+    }
+
+    private func refreshCloudWatcher() {
+        stopCloudWatcher()
+        guard isUsingICloudSync, let cloudURL = cloudConfigURL else { return }
+        let folder = cloudURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let fd = open(folder.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        cloudWatcherFD = fd
+
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd,
+            eventMask: [.write, .rename, .extend],
+            queue: .main
+        )
+        source.setEventHandler { [weak self] in
+            Task { @MainActor in
+                self?.reloadFromCloudIfExternallyUpdated()
+            }
+        }
+        source.setCancelHandler {
+            close(fd)
+        }
+        cloudWatcherSource = source
+        source.resume()
+    }
+
+    private func reloadFromCloudIfExternallyUpdated() {
+        guard isUsingICloudSync, let cloudURL = cloudConfigURL else { return }
+        // Ignore events triggered by our own atomic write.
+        guard ProcessInfo.processInfo.systemUptime - lastSelfWriteTimestamp > 1.0 else { return }
+        guard let loaded = Self.loadConfiguration(from: cloudURL) else { return }
+
+        isBootstrapping = true
+        var clamped = loaded.settings
+        clamped.clamp()
+        if clamped != settings {
+            settings = clamped
+            localizer.setLanguage(settings.language)
+        }
+        if !loaded.drawers.isEmpty && loaded.drawers != drawers {
+            drawers = loaded.drawers
+            activeDrawerIndex = max(0, min(loaded.activeDrawerIndex, loaded.drawers.count - 1))
+        }
+        isBootstrapping = false
     }
 
     private func syncLaunchAtLogin(enabled: Bool) {
@@ -239,6 +346,44 @@ public final class DockStore: ObservableObject {
         return appSupport
             .appendingPathComponent("DockDock", isDirectory: true)
             .appendingPathComponent("config.json")
+    }
+
+    public static var iCloudDriveRootURL: URL {
+        URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+    }
+
+    public static var isICloudDriveAvailable: Bool {
+        FileManager.default.fileExists(atPath: iCloudDriveRootURL.path)
+    }
+
+    public static func defaultICloudConfigURL() -> URL {
+        iCloudDriveRootURL
+            .appendingPathComponent("DockDock", isDirectory: true)
+            .appendingPathComponent("config.json")
+    }
+
+    private static func loadBestConfiguration(localURL: URL, cloudURL: URL?) -> DockConfiguration? {
+        let localConfig = loadConfiguration(from: localURL)
+        guard let cloudURL else { return localConfig }
+        let cloudConfig = loadConfiguration(from: cloudURL)
+
+        switch (localConfig, cloudConfig) {
+        case (nil, nil):
+            return nil
+        case (let local?, nil):
+            return local
+        case (nil, let cloud?):
+            return cloud
+        case (let local?, let cloud?):
+            let localDate = modificationDate(of: localURL) ?? .distantPast
+            let cloudDate = modificationDate(of: cloudURL) ?? .distantPast
+            return cloudDate >= localDate ? cloud : local
+        }
+    }
+
+    private static func modificationDate(of url: URL) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
     }
 
     private static func loadConfiguration(from url: URL) -> DockConfiguration? {

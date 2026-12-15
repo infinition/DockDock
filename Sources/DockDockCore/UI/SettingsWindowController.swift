@@ -61,6 +61,14 @@ struct SettingsRootView: View {
 
             Divider()
 
+            Toggle(localizer.tr("settings.general.icloud_sync"), isOn: $store.settings.iCloudSyncEnabled)
+                .disabled(!store.isICloudAvailable)
+            Text(iCloudStatusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Divider()
+
             HStack {
                 Spacer()
                 Button(role: .destructive) {
@@ -73,12 +81,27 @@ struct SettingsRootView: View {
         .formStyle(.grouped)
     }
 
+    private var iCloudStatusText: String {
+        if !store.isICloudAvailable {
+            return localizer.tr("settings.general.icloud_sync_unavailable")
+        }
+        return store.isUsingICloudSync
+            ? localizer.tr("settings.general.icloud_sync_active")
+            : localizer.tr("settings.general.icloud_sync_local")
+    }
+
     private var appearanceTab: some View {
         Form {
+            Toggle(localizer.tr("settings.appearance.match_native_dock"), isOn: $store.settings.matchNativeDockSize)
+
             LabeledContent(localizer.tr("settings.appearance.icon_size")) {
                 HStack(spacing: 10) {
                     Slider(value: $store.settings.iconSize, in: 32...72, step: 2)
-                    Text(localizer.tr("settings.appearance.unit_px", Int(store.settings.iconSize)))
+                        .disabled(store.settings.matchNativeDockSize)
+                    let displayedSize = store.settings.matchNativeDockSize
+                        ? Int(NativeDockGeometry.renderedIconSize())
+                        : Int(store.settings.iconSize)
+                    Text(localizer.tr("settings.appearance.unit_px", displayedSize))
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
                 }

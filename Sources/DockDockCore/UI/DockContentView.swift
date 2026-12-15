@@ -12,6 +12,7 @@ public protocol DockContentViewDelegate: AnyObject {
     func dockContentView(_ view: DockContentView, didRequestSelectDrawer index: Int)
     func dockContentView(_ view: DockContentView, didRequestSwitchDrawer delta: Int)
     func dockContentView(_ view: DockContentView, didRequestAddItems: Void)
+    func dockContentView(_ view: DockContentView, didRequestAddSingleURL url: URL)
     func dockContentView(_ view: DockContentView, didRequestNewDrawer: Void)
     func dockContentView(_ view: DockContentView, didRequestRenameCurrentDrawer: Void)
     func dockContentView(_ view: DockContentView, didRequestDeleteCurrentDrawer: Void)
@@ -30,6 +31,7 @@ public protocol DockContentViewDelegate: AnyObject {
 @MainActor
 public final class DockContentView: NSView, NSDraggingSource {
     private static let internalDragType = NSPasteboard.PasteboardType("com.infinition.DockDock.itemIndex")
+    private static let legacyFilenamesType = NSPasteboard.PasteboardType("NSFilenamesPboardType")
 
     public weak var delegate: DockContentViewDelegate?
 
@@ -39,19 +41,18 @@ public final class DockContentView: NSView, NSDraggingSource {
 
     // Visual layers & subviews
     private let shadowContainer = NSView()
-    private let glassPill = NSVisualEffectView()
-    private let glassRimLayer = CALayer()
+    private let glassPill = GlassBackdropView(cornerRadius: 21)
     private let itemsHostView = NSView()
     private let insertionIndicator = NSView()
     private let emptyHintLabel = NSTextField(labelWithString: "")
     private let emptyAddButton = NSButton()
 
-    // Tooltip pill
-    private let tooltipContainer = NSVisualEffectView()
+    // Tooltip pill (native macOS glass label above hovered icon)
+    private let tooltipContainer = GlassBackdropView(cornerRadius: 8)
     private let tooltipLabel = NSTextField(labelWithString: "")
 
-    // Drawer header pill (title + page dots + navigation)
-    private let drawerBarContainer = NSVisualEffectView()
+    // Optional drawer bar capsule (hidden by default for pure macOS Dock look)
+    private let drawerBarContainer = GlassBackdropView(cornerRadius: 12)
     private let drawerPrevButton = NSButton()
     private let drawerTitleLabel = NSTextField(labelWithString: "")
     private let drawerDotsStack = NSStackView()
@@ -59,30 +60,34 @@ public final class DockContentView: NSView, NSDraggingSource {
     private let drawerAddButton = NSButton()
 
     private var itemViews: [DockItemTileView] = []
-    private var currentLayout = DockRowLayout(items: [], totalContentWidth: 0, maxItemHeight: 50)
+    private var restingLayout = DockRowLayout(items: [], totalContentWidth: 0, maxItemHeight: 54)
     private var hoverX: CGFloat?
     private var hoveredIndex: Int?
     private var dropHighlightAppIndex: Int?
     private var dropInsertionIndex: Int?
+    private var currentBaseIconSize: CGFloat = 54
+
+    // 120fps critically-damped hover zoom animator (runs ONLY while actively animating; 0% CPU at rest)
+    private var zoomTimer: Timer?
+    private var lastZoomTickTime: TimeInterval = 0
 
     private var mouseDownPoint: CGPoint?
     private var mouseDownItemIndex: Int?
     private var draggingSourceIndex: Int?
     private var isContextMenuOpen = false
     private var isDragInProgress = false
-    private var drawerBannerForceVisibleUntil: TimeInterval = 0
     private var trackingArea: NSTrackingArea?
 
-    // Geometry constants
+    // Geometry constants tuned to match native macOS Dock proportions
     private let pillBottomInset: CGFloat = 12
     private let pillHorizontalPadding: CGFloat = 14
-    private let pillVerticalPadding: CGFloat = 10
-    private let iconSpacing: CGFloat = 10
+    private let pillVerticalPadding: CGFloat = 9
+    private let iconSpacing: CGFloat = 11
     private let drawerBarHeight: CGFloat = 24
     private let drawerBarGap: CGFloat = 8
 
     public var glassPillFrameInWindow: CGRect {
-        glassPill.frame
+        shadowContainer.frame
     }
 
     public var isInteractionActive: Bool {
@@ -97,7 +102,7 @@ public final class DockContentView: NSView, NSDraggingSource {
         wantsLayer = true
         layer?.masksToBounds = false
         setupViews()
-        registerForDraggedTypes([.fileURL, Self.internalDragType])
+        registerForDraggedTypes([.fileURL, Self.legacyFilenamesType, Self.internalDragType])
         reloadData(animatedSlideDirection: 0)
     }
 
@@ -106,30 +111,18 @@ public final class DockContentView: NSView, NSDraggingSource {
     }
 
     private func setupViews() {
-        // Soft ambient shadow behind glass pill
+        // Soft macOS Dock ambient drop shadow behind glass pill
         shadowContainer.wantsLayer = true
         shadowContainer.layer?.masksToBounds = false
         shadowContainer.layer?.shadowColor = NSColor.black.cgColor
-        shadowContainer.layer?.shadowOpacity = 0.34
-        shadowContainer.layer?.shadowRadius = 18
-        shadowContainer.layer?.shadowOffset = CGSize(width: 0, height: -5)
+        shadowContainer.layer?.shadowOpacity = 0.28
+        shadowContainer.layer?.shadowRadius = 20
+        shadowContainer.layer?.shadowOffset = CGSize(width: 0, height: -6)
         addSubview(shadowContainer)
 
-        // Frosted glass dock pill
-        glassPill.material = .popover
-        glassPill.blendingMode = .behindWindow
-        glassPill.state = .active
-        glassPill.wantsLayer = true
-        glassPill.layer?.cornerRadius = 20
-        glassPill.layer?.masksToBounds = true
         shadowContainer.addSubview(glassPill)
 
-        glassRimLayer.cornerRadius = 20
-        glassRimLayer.borderWidth = 1.0
-        glassRimLayer.borderColor = NSColor.white.withAlphaComponent(0.24).cgColor
-        glassPill.layer?.addSublayer(glassRimLayer)
-
-        // Items host (allows icons to extend above glass pill during magnification)
+        // Items host (icons magnify upward smoothly without clipping or resizing the pill)
         itemsHostView.wantsLayer = true
         itemsHostView.layer?.masksToBounds = false
         addSubview(itemsHostView)
@@ -157,15 +150,8 @@ public final class DockContentView: NSView, NSDraggingSource {
         emptyAddButton.isHidden = true
         addSubview(emptyAddButton)
 
-        // Drawer header bar capsule
-        drawerBarContainer.material = .popover
-        drawerBarContainer.blendingMode = .behindWindow
-        drawerBarContainer.state = .active
-        drawerBarContainer.wantsLayer = true
-        drawerBarContainer.layer?.cornerRadius = 12
-        drawerBarContainer.layer?.masksToBounds = true
-        drawerBarContainer.layer?.borderWidth = 0.75
-        drawerBarContainer.layer?.borderColor = NSColor.white.withAlphaComponent(0.20).cgColor
+        // Optional drawer bar (hidden by default)
+        drawerBarContainer.isHidden = true
         addSubview(drawerBarContainer)
 
         configureBarIconButton(drawerPrevButton, symbol: "chevron.left", action: #selector(handlePrevDrawerClicked))
@@ -186,15 +172,7 @@ public final class DockContentView: NSView, NSDraggingSource {
         drawerBarContainer.addSubview(drawerNextButton)
         drawerBarContainer.addSubview(drawerAddButton)
 
-        // Floating tooltip pill
-        tooltipContainer.material = .hudWindow
-        tooltipContainer.blendingMode = .behindWindow
-        tooltipContainer.state = .active
-        tooltipContainer.wantsLayer = true
-        tooltipContainer.layer?.cornerRadius = 7
-        tooltipContainer.layer?.masksToBounds = true
-        tooltipContainer.layer?.borderWidth = 0.75
-        tooltipContainer.layer?.borderColor = NSColor.white.withAlphaComponent(0.18).cgColor
+        // Floating tooltip pill matching macOS Dock icon tooltip
         tooltipContainer.alphaValue = 0
         tooltipContainer.isHidden = true
         addSubview(tooltipContainer)
@@ -215,25 +193,32 @@ public final class DockContentView: NSView, NSDraggingSource {
         button.action = action
     }
 
-    public func preferredPanelSize(maxWidth: CGFloat) -> CGSize {
-        let base = CGFloat(store.settings.iconSize)
+    public func resolvedBaseIconSize(for screen: NSScreen? = nil) -> CGFloat {
+        if store.settings.matchNativeDockSize {
+            return NativeDockGeometry.renderedIconSize(for: screen ?? window?.screen)
+        }
+        return CGFloat(store.settings.iconSize)
+    }
+
+    public func preferredPanelSize(maxWidth: CGFloat, screen: NSScreen? = nil) -> CGSize {
+        let base = resolvedBaseIconSize(for: screen)
         let maxScale = store.settings.magnificationEnabled ? CGFloat(store.settings.magnificationScale) : 1.0
         let itemCount = store.activeDrawer.items.count
 
+        // Fixed resting width + small horizontal outer padding so magnified edge icons never clip the panel.
         let restingIconsWidth: CGFloat
         if itemCount == 0 {
-            restingIconsWidth = 220
+            restingIconsWidth = 228
         } else {
-            let magnifiedExtra = store.settings.magnificationEnabled ? base * (maxScale - 1.0) * 2.2 : 0
-            restingIconsWidth = CGFloat(itemCount) * base + CGFloat(max(0, itemCount - 1)) * iconSpacing + magnifiedExtra
+            restingIconsWidth = CGFloat(itemCount) * base + CGFloat(max(0, itemCount - 1)) * iconSpacing
         }
 
-        let desiredWidth = max(280, restingIconsWidth + pillHorizontalPadding * 2 + 64)
+        let sideEdgeOverflow = store.settings.magnificationEnabled ? ceil(base * (maxScale - 1.0)) + 24 : 24
+        let desiredWidth = max(280, restingIconsWidth + pillHorizontalPadding * 2 + sideEdgeOverflow * 2)
         let clampedWidth = min(maxWidth, desiredWidth)
 
-        // Vertical budget: bottom margin + pill padding + max magnified icon + tooltip + drawer bar headroom.
-        let maxIconH = base * maxScale
-        let desiredHeight = pillBottomInset + pillVerticalPadding * 2 + maxIconH + 54
+        let maxIconH = base * maxScale + 12
+        let desiredHeight = pillBottomInset + pillVerticalPadding * 2 + maxIconH + 46
         return CGSize(width: ceil(clampedWidth), height: ceil(desiredHeight))
     }
 
@@ -242,9 +227,9 @@ public final class DockContentView: NSView, NSDraggingSource {
 
         if direction != 0 {
             animateHorizontalSlide(direction: direction)
-            drawerBannerForceVisibleUntil = ProcessInfo.processInfo.systemUptime + 1.15
         }
 
+        stopZoomAnimator()
         for tile in itemViews {
             tile.removeFromSuperview()
         }
@@ -267,7 +252,8 @@ public final class DockContentView: NSView, NSDraggingSource {
         drawerAddButton.toolTip = localizer.tr("drawer.add_button_tooltip")
 
         rebuildDrawerBar()
-        updateLayout(animated: false)
+        updateStaticLayout()
+        updateZoomTargets()
     }
 
     public func refreshRunningIndicators() {
@@ -284,7 +270,9 @@ public final class DockContentView: NSView, NSDraggingSource {
         dropHighlightAppIndex = nil
         dropInsertionIndex = nil
         insertionIndicator.isHidden = true
-        updateLayout(animated: true)
+        updateZoomTargets()
+        updateTooltipVisibility()
+        updateDrawerBarVisibility()
     }
 
     private func animateHorizontalSlide(direction: Int) {
@@ -297,11 +285,14 @@ public final class DockContentView: NSView, NSDraggingSource {
     }
 
     private func rebuildDrawerBar() {
+        let showBar = store.settings.showDrawerBar
+        drawerBarContainer.isHidden = !showBar
+        guard showBar else { return }
+
         let drawer = store.activeDrawer
         let total = store.drawers.count
         let activeIdx = store.activeDrawerIndex
 
-        drawerBarContainer.isHidden = !store.settings.showDrawerBar
         drawerTitleLabel.stringValue = drawer.name
         drawerTitleLabel.sizeToFit()
 
@@ -329,7 +320,7 @@ public final class DockContentView: NSView, NSDraggingSource {
 
     public override func layout() {
         super.layout()
-        updateLayout(animated: false)
+        updateStaticLayout()
     }
 
     public override func updateTrackingAreas() {
@@ -347,15 +338,14 @@ public final class DockContentView: NSView, NSDraggingSource {
         trackingArea = area
     }
 
-    public func updateLayout(animated: Bool) {
-        let baseSize = CGFloat(store.settings.iconSize)
-        let maxScale = CGFloat(store.settings.magnificationScale)
-        let magEnabled = store.settings.magnificationEnabled
+    /// Lays out the fixed-size glass pill and resting icon slots.
+    /// Never changes pill width or height during hover magnification.
+    public func updateStaticLayout() {
+        let baseSize = resolvedBaseIconSize()
         let centerX = bounds.midX
-
-        // Clamp effective base size if drawer has many items relative to panel width.
         let count = itemViews.count
-        let maxAvailableIconsWidth = max(120, bounds.width - pillHorizontalPadding * 2 - 40)
+
+        let maxAvailableIconsWidth = max(120, bounds.width - pillHorizontalPadding * 2 - 36)
         var effectiveBaseSize = baseSize
         if count > 0 {
             let needed = CGFloat(count) * baseSize + CGFloat(max(0, count - 1)) * iconSpacing
@@ -363,19 +353,20 @@ public final class DockContentView: NSView, NSDraggingSource {
                 effectiveBaseSize = max(28, (maxAvailableIconsWidth - CGFloat(max(0, count - 1)) * iconSpacing) / CGFloat(count))
             }
         }
+        currentBaseIconSize = effectiveBaseSize
 
-        currentLayout = MagnificationMath.computeRowLayout(
+        restingLayout = MagnificationMath.computeFixedSlotLayout(
             itemCount: count,
             baseSize: effectiveBaseSize,
             spacing: iconSpacing,
-            maxScale: maxScale,
-            magnificationEnabled: magEnabled,
-            hoverX: hoverX,
+            maxScale: CGFloat(store.settings.magnificationScale),
+            magnificationEnabled: false,
+            hoverX: nil,
             containerCenterX: centerX
         )
 
         let isEmpty = count == 0
-        let contentWidth = isEmpty ? 228 : currentLayout.totalContentWidth
+        let contentWidth = isEmpty ? 228 : restingLayout.totalContentWidth
         let pillWidth = min(bounds.width - 16, max(120, contentWidth + pillHorizontalPadding * 2))
         let pillHeight = effectiveBaseSize + pillVerticalPadding * 2
         let pillFrame = CGRect(
@@ -385,69 +376,122 @@ public final class DockContentView: NSView, NSDraggingSource {
             height: round(pillHeight)
         )
 
-        let applyGeometry = {
-            self.shadowContainer.frame = pillFrame
-            self.glassPill.frame = self.shadowContainer.bounds
-            self.glassRimLayer.frame = self.glassPill.bounds
-            let radius = min(22, pillHeight * 0.28)
-            self.glassPill.layer?.cornerRadius = radius
-            self.glassRimLayer.cornerRadius = radius
-            self.shadowContainer.layer?.shadowPath = CGPath(
-                roundedRect: self.shadowContainer.bounds,
-                cornerWidth: radius,
-                cornerHeight: radius,
-                transform: nil
+        let cornerRadius = min(23, round(pillHeight * 0.30))
+        shadowContainer.frame = pillFrame
+        glassPill.frame = shadowContainer.bounds
+        glassPill.cornerRadius = cornerRadius
+        shadowContainer.layer?.shadowPath = CGPath(
+            roundedRect: shadowContainer.bounds,
+            cornerWidth: cornerRadius,
+            cornerHeight: cornerRadius,
+            transform: nil
+        )
+
+        itemsHostView.frame = bounds
+
+        let iconBaselineY = pillFrame.minY + pillVerticalPadding
+        for (idx, tile) in itemViews.enumerated() where idx < restingLayout.items.count {
+            let slot = restingLayout.items[idx]
+            tile.frame = CGRect(
+                x: round(slot.centerX - effectiveBaseSize / 2),
+                y: round(iconBaselineY - 6),
+                width: round(effectiveBaseSize),
+                height: round(effectiveBaseSize + 6)
             )
-
-            self.itemsHostView.frame = self.bounds
-
-            let iconBaselineY = pillFrame.minY + self.pillVerticalPadding
-            for (idx, tile) in self.itemViews.enumerated() where idx < self.currentLayout.items.count {
-                let layout = self.currentLayout.items[idx]
-                let frame = CGRect(
-                    x: layout.centerX - layout.size / 2,
-                    y: iconBaselineY - 6,
-                    width: layout.size,
-                    height: layout.size + 6
-                )
-                tile.frame = frame
-                tile.setDropHighlighted(self.dropHighlightAppIndex == idx)
-            }
-
-            self.emptyHintLabel.isHidden = !isEmpty
-            self.emptyAddButton.isHidden = !isEmpty
-            if isEmpty {
-                self.emptyHintLabel.sizeToFit()
-                let addSize: CGFloat = 20
-                let totalW = self.emptyHintLabel.frame.width + addSize + 8
-                let startX = pillFrame.midX - totalW / 2
-                self.emptyHintLabel.frame = CGRect(
-                    x: startX,
-                    y: pillFrame.midY - self.emptyHintLabel.frame.height / 2,
-                    width: self.emptyHintLabel.frame.width,
-                    height: self.emptyHintLabel.frame.height
-                )
-                self.emptyAddButton.frame = CGRect(
-                    x: self.emptyHintLabel.frame.maxX + 6,
-                    y: pillFrame.midY - addSize / 2,
-                    width: addSize,
-                    height: addSize
-                )
-            }
-
-            self.layoutInsertionIndicator(pillFrame: pillFrame)
-            self.layoutDrawerBar(pillFrame: pillFrame)
-            self.layoutTooltip(pillFrame: pillFrame)
+            tile.setDropHighlighted(dropHighlightAppIndex == idx)
         }
 
-        if animated {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.10
-                ctx.allowsImplicitAnimation = true
-                applyGeometry()
+        emptyHintLabel.isHidden = !isEmpty
+        emptyAddButton.isHidden = !isEmpty
+        if isEmpty {
+            emptyHintLabel.sizeToFit()
+            let addSize: CGFloat = 20
+            let totalW = emptyHintLabel.frame.width + addSize + 8
+            let startX = pillFrame.midX - totalW / 2
+            emptyHintLabel.frame = CGRect(
+                x: startX,
+                y: pillFrame.midY - emptyHintLabel.frame.height / 2,
+                width: emptyHintLabel.frame.width,
+                height: emptyHintLabel.frame.height
+            )
+            emptyAddButton.frame = CGRect(
+                x: emptyHintLabel.frame.maxX + 6,
+                y: pillFrame.midY - addSize / 2,
+                width: addSize,
+                height: addSize
+            )
+        }
+
+        layoutInsertionIndicator(pillFrame: pillFrame)
+        layoutDrawerBar(pillFrame: pillFrame)
+        updateTooltipPosition()
+    }
+
+    // MARK: - 120fps Smooth Hover Magnification (GPU Layer Transform, Fixed Pill)
+
+    private func updateZoomTargets() {
+        let magEnabled = store.settings.magnificationEnabled
+        let maxScale = CGFloat(store.settings.magnificationScale)
+
+        for (idx, tile) in itemViews.enumerated() where idx < restingLayout.items.count {
+            let slot = restingLayout.items[idx]
+            let targetScale: CGFloat
+            if let hx = hoverX, magEnabled {
+                targetScale = MagnificationMath.scale(
+                    distance: hx - slot.centerX,
+                    baseSize: currentBaseIconSize,
+                    maxScale: maxScale,
+                    enabled: true
+                )
+            } else {
+                targetScale = 1.0
             }
-        } else {
-            applyGeometry()
+            tile.targetScale = targetScale
+            tile.setDropHighlighted(dropHighlightAppIndex == idx)
+        }
+
+        ensureZoomAnimatorRunning()
+    }
+
+    private func ensureZoomAnimatorRunning() {
+        guard zoomTimer == nil, !itemViews.isEmpty else { return }
+        lastZoomTickTime = ProcessInfo.processInfo.systemUptime
+        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.stepZoomAnimation()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        zoomTimer = timer
+    }
+
+    private func stopZoomAnimator() {
+        zoomTimer?.invalidate()
+        zoomTimer = nil
+    }
+
+    private func stepZoomAnimation() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let dt = min(max(now - lastZoomTickTime, 1.0 / 240.0), 1.0 / 30.0)
+        lastZoomTickTime = now
+
+        // Critically-damped exponential smoothing (feels fluid and responsive at 60Hz & 120Hz).
+        let smoothing = CGFloat(1.0 - exp(-dt * 22.0))
+        var anyActive = false
+
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for tile in itemViews {
+            if tile.stepScale(smoothing: smoothing) {
+                anyActive = true
+            }
+        }
+        CATransaction.commit()
+
+        updateTooltipPosition()
+
+        if !anyActive {
+            stopZoomAnimator()
         }
     }
 
@@ -457,14 +501,14 @@ public final class DockContentView: NSView, NSDraggingSource {
             return
         }
         let indicatorX: CGFloat
-        if insertIdx <= 0, let first = currentLayout.items.first {
-            indicatorX = first.centerX - first.size / 2 - iconSpacing / 2
-        } else if insertIdx >= currentLayout.items.count, let last = currentLayout.items.last {
-            indicatorX = last.centerX + last.size / 2 + iconSpacing / 2
+        if insertIdx <= 0, let first = restingLayout.items.first {
+            indicatorX = first.centerX - currentBaseIconSize / 2 - iconSpacing / 2
+        } else if insertIdx >= restingLayout.items.count, let last = restingLayout.items.last {
+            indicatorX = last.centerX + currentBaseIconSize / 2 + iconSpacing / 2
         } else {
-            let prev = currentLayout.items[insertIdx - 1]
-            let next = currentLayout.items[insertIdx]
-            indicatorX = (prev.centerX + prev.size / 2 + next.centerX - next.size / 2) / 2
+            let prev = restingLayout.items[insertIdx - 1]
+            let next = restingLayout.items[insertIdx]
+            indicatorX = (prev.centerX + next.centerX) / 2
         }
         insertionIndicator.frame = CGRect(
             x: round(indicatorX - 1.5),
@@ -495,6 +539,7 @@ public final class DockContentView: NSView, NSDraggingSource {
             width: round(totalWidth),
             height: drawerBarHeight
         )
+        drawerBarContainer.cornerRadius = drawerBarHeight / 2
 
         var x: CGFloat = 8
         let midY = drawerBarHeight / 2
@@ -520,40 +565,75 @@ public final class DockContentView: NSView, NSDraggingSource {
         x += btnSize + 4
         drawerAddButton.frame = CGRect(x: x, y: midY - btnSize / 2, width: btnSize, height: btnSize)
 
-        let now = ProcessInfo.processInfo.systemUptime
-        let shouldShowTooltip = hoveredIndex != nil && now >= drawerBannerForceVisibleUntil && !isDragInProgress
-        drawerBarContainer.alphaValue = shouldShowTooltip ? 0.0 : 1.0
+        updateDrawerBarVisibility()
     }
 
-    private func layoutTooltip(pillFrame: CGRect) {
-        let now = ProcessInfo.processInfo.systemUptime
+    private func updateDrawerBarVisibility() {
+        guard store.settings.showDrawerBar else {
+            drawerBarContainer.isHidden = true
+            return
+        }
+        let shouldHideForTooltip = hoveredIndex != nil && !isDragInProgress
+        drawerBarContainer.alphaValue = shouldHideForTooltip ? 0.0 : 1.0
+    }
+
+    private func updateTooltipVisibility() {
         guard let idx = hoveredIndex,
               idx >= 0 && idx < itemViews.count,
-              idx < currentLayout.items.count,
-              now >= drawerBannerForceVisibleUntil,
               !isDragInProgress else {
-            tooltipContainer.isHidden = true
-            tooltipContainer.alphaValue = 0
+            if !tooltipContainer.isHidden {
+                NSAnimationContext.runAnimationGroup({ ctx in
+                    ctx.duration = 0.10
+                    tooltipContainer.animator().alphaValue = 0
+                }, completionHandler: { [weak self] in
+                    Task { @MainActor in
+                        if self?.hoveredIndex == nil {
+                            self?.tooltipContainer.isHidden = true
+                        }
+                    }
+                })
+            }
             return
         }
 
-        let item = itemViews[idx].item
-        let layout = currentLayout.items[idx]
-        tooltipLabel.stringValue = item.displayName
+        tooltipLabel.stringValue = itemViews[idx].item.displayName
         tooltipLabel.sizeToFit()
+        updateTooltipPosition()
+
+        if tooltipContainer.isHidden || tooltipContainer.alphaValue < 0.99 {
+            tooltipContainer.isHidden = false
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.10
+                tooltipContainer.animator().alphaValue = 1
+            }
+        }
+    }
+
+    private func updateTooltipPosition() {
+        guard let idx = hoveredIndex,
+              idx >= 0 && idx < itemViews.count,
+              idx < restingLayout.items.count,
+              !isDragInProgress else {
+            return
+        }
+
+        let tile = itemViews[idx]
+        let slot = restingLayout.items[idx]
+        let pillFrame = shadowContainer.frame
 
         let padX: CGFloat = 10
         let padY: CGFloat = 4
         let tipW = min(bounds.width - 16, ceil(tooltipLabel.frame.width) + padX * 2)
         let tipH = ceil(tooltipLabel.frame.height) + padY * 2
-        let iconTopY = pillFrame.minY + pillVerticalPadding + layout.size
+
+        let scaledHeight = currentBaseIconSize * tile.currentScale + tile.currentLiftY
+        let iconTopY = pillFrame.minY + pillVerticalPadding + scaledHeight
         let tipY = max(pillFrame.maxY + 8, iconTopY + 8)
-        let clampedX = min(max(8, layout.centerX - tipW / 2), bounds.width - tipW - 8)
+        let clampedX = min(max(8, slot.centerX - tipW / 2), bounds.width - tipW - 8)
 
         tooltipContainer.frame = CGRect(x: round(clampedX), y: round(tipY), width: round(tipW), height: round(tipH))
+        tooltipContainer.cornerRadius = 8
         tooltipLabel.frame = CGRect(x: padX, y: padY, width: tipW - padX * 2, height: tipH - padY * 2)
-        tooltipContainer.isHidden = false
-        tooltipContainer.alphaValue = 1
     }
 
     // MARK: - Pointer & Hover Handling
@@ -571,20 +651,28 @@ public final class DockContentView: NSView, NSDraggingSource {
         let interactivePillZone = shadowContainer.frame.insetBy(dx: -12, dy: -16)
         if interactivePillZone.contains(point), !itemViews.isEmpty {
             hoverX = point.x
-            hoveredIndex = hitTestItemIndex(at: point)
-            updateLayout(animated: false)
-        } else {
-            if hoverX != nil || hoveredIndex != nil {
-                hoverX = nil
-                hoveredIndex = nil
-                updateLayout(animated: true)
+            let newHovered = hitTestItemIndex(at: point)
+            let hoverIndexChanged = newHovered != hoveredIndex
+            hoveredIndex = newHovered
+            updateZoomTargets()
+            if hoverIndexChanged {
+                updateTooltipVisibility()
+                updateDrawerBarVisibility()
+            } else {
+                updateTooltipPosition()
             }
+        } else if hoverX != nil || hoveredIndex != nil {
+            hoverX = nil
+            hoveredIndex = nil
+            updateZoomTargets()
+            updateTooltipVisibility()
+            updateDrawerBarVisibility()
         }
     }
 
     private func hitTestItemIndex(at point: CGPoint) -> Int? {
         for (idx, tile) in itemViews.enumerated() {
-            if tile.frame.insetBy(dx: -4, dy: -6).contains(point) {
+            if tile.frame.insetBy(dx: -4, dy: -12).contains(point) {
                 return idx
             }
         }
@@ -607,7 +695,6 @@ public final class DockContentView: NSView, NSDraggingSource {
         let dist = hypot(current.x - start.x, current.y - start.y)
         guard dist >= 5 else { return }
 
-        // Start internal drag session for reordering or drag-out removal.
         let tile = itemViews[itemIndex]
         draggingSourceIndex = itemIndex
         isDragInProgress = true
@@ -618,7 +705,7 @@ public final class DockContentView: NSView, NSDraggingSource {
 
         let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
         let dragImage = IconCache.shared.icon(forPath: tile.item.path)
-        let sz = CGFloat(store.settings.iconSize)
+        let sz = currentBaseIconSize
         dragItem.setDraggingFrame(
             CGRect(x: current.x - sz / 2, y: current.y - sz / 2, width: sz, height: sz),
             contents: dragImage
@@ -626,6 +713,7 @@ public final class DockContentView: NSView, NSDraggingSource {
 
         mouseDownPoint = nil
         mouseDownItemIndex = nil
+        updateTooltipVisibility()
         beginDraggingSession(with: [dragItem], event: event, source: self)
     }
 
@@ -750,6 +838,25 @@ public final class DockContentView: NSView, NSDraggingSource {
         addItems.target = self
         menu.addItem(addItems)
 
+        let nativeDockURLs = NativeDockGeometry.nativeDockPersistentURLs()
+        if !nativeDockURLs.isEmpty {
+            let fromDockParent = NSMenuItem(title: localizer.tr("context.add_from_macos_dock"), action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for url in nativeDockURLs {
+                let item = DockItem.from(url: url)
+                let mi = NSMenuItem(title: item.displayName, action: #selector(ctxAddNativeDockURL(_:)), keyEquivalent: "")
+                mi.target = self
+                mi.representedObject = url
+                let icon = IconCache.shared.icon(forPath: url.path)
+                let smallIcon = icon.copy() as? NSImage ?? icon
+                smallIcon.size = NSSize(width: 16, height: 16)
+                mi.image = smallIcon
+                sub.addItem(mi)
+            }
+            fromDockParent.submenu = sub
+            menu.addItem(fromDockParent)
+        }
+
         let newDrawer = NSMenuItem(title: localizer.tr("context.new_drawer"), action: #selector(ctxNewDrawer), keyEquivalent: "")
         newDrawer.target = self
         menu.addItem(newDrawer)
@@ -787,7 +894,7 @@ public final class DockContentView: NSView, NSDraggingSource {
         dropInsertionIndex = nil
         insertionIndicator.isHidden = true
         hoverX = nil
-        updateLayout(animated: true)
+        updateZoomTargets()
     }
 
     public override func draggingEnded(_ sender: NSDraggingInfo) {
@@ -809,7 +916,6 @@ public final class DockContentView: NSView, NSDraggingSource {
 
         let pb = sender.draggingPasteboard
 
-        // Internal item reorder
         if let rawIdx = pb.string(forType: Self.internalDragType), let sourceIdx = Int(rawIdx) {
             let rawDest = dropInsertionIndex ?? itemViews.count
             let adjustedDest = rawDest > sourceIdx ? rawDest - 1 : rawDest
@@ -820,7 +926,6 @@ public final class DockContentView: NSView, NSDraggingSource {
             return true
         }
 
-        // External file / app / folder drop
         guard let urls = extractFileURLs(from: pb), !urls.isEmpty else {
             return false
         }
@@ -851,13 +956,15 @@ public final class DockContentView: NSView, NSDraggingSource {
            let appIdx = hitTestAppCenterIndex(at: pt) {
             dropHighlightAppIndex = appIdx
             dropInsertionIndex = nil
-            updateLayout(animated: false)
+            layoutInsertionIndicator(pillFrame: shadowContainer.frame)
+            updateZoomTargets()
             return .copy
         }
 
         dropHighlightAppIndex = nil
         dropInsertionIndex = computeInsertionIndex(forX: pt.x)
-        updateLayout(animated: false)
+        layoutInsertionIndicator(pillFrame: shadowContainer.frame)
+        updateZoomTargets()
         return isInternal ? .move : .copy
     }
 
@@ -872,17 +979,23 @@ public final class DockContentView: NSView, NSDraggingSource {
     }
 
     private func computeInsertionIndex(forX x: CGFloat) -> Int {
-        for layout in currentLayout.items {
+        for layout in restingLayout.items {
             if x < layout.centerX {
                 return layout.index
             }
         }
-        return currentLayout.items.count
+        return restingLayout.items.count
     }
 
     private func extractFileURLs(from pb: NSPasteboard) -> [URL]? {
         let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
-        return pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
+        if let urls = pb.readObjects(forClasses: [NSURL.self], options: options) as? [URL], !urls.isEmpty {
+            return urls
+        }
+        if let paths = pb.propertyList(forType: Self.legacyFilenamesType) as? [String], !paths.isEmpty {
+            return paths.map { URL(fileURLWithPath: $0) }
+        }
+        return nil
     }
 
     // MARK: - NSDraggingSource
@@ -906,7 +1019,6 @@ public final class DockContentView: NSView, NSDraggingSource {
             return
         }
 
-        // Remove item if dragged well away from the dock pill (classic macOS Dock drag-out removal).
         let pillInScreen = win.convertToScreen(shadowContainer.frame)
         if !pillInScreen.insetBy(dx: -48, dy: -48).contains(screenPoint) {
             let item = itemViews[idx].item
@@ -930,6 +1042,11 @@ public final class DockContentView: NSView, NSDraggingSource {
 
     @objc private func handleDotClicked(_ sender: DrawerDotButton) {
         delegate?.dockContentView(self, didRequestSelectDrawer: sender.drawerIndex)
+    }
+
+    @objc private func ctxAddNativeDockURL(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        delegate?.dockContentView(self, didRequestAddSingleURL: url)
     }
 
     @objc private func ctxOpenItem(_ sender: NSMenuItem) {
@@ -1039,20 +1156,32 @@ private final class DrawerDotButton: NSButton {
 private final class DockItemTileView: NSView {
     let item: DockItem
 
-    private let imageView = NSImageView()
+    var targetScale: CGFloat = 1.0
+    private(set) var currentScale: CGFloat = 1.0
+    private(set) var currentLiftY: CGFloat = 0.0
+
+    private let iconLayer = CALayer()
     private let runningDot = NSView()
     private let highlightRing = CALayer()
+    private let iconImage: NSImage
 
     init(item: DockItem, icon: NSImage, isRunning: Bool) {
         self.item = item
+        self.iconImage = icon
         super.init(frame: .zero)
         wantsLayer = true
         layer?.masksToBounds = false
 
-        imageView.image = icon
-        imageView.imageScaling = .scaleProportionallyUpOrDown
-        imageView.wantsLayer = true
-        addSubview(imageView)
+        // Anchor icon layer at bottom-center so scaling grows cleanly upward like the macOS Dock.
+        iconLayer.anchorPoint = CGPoint(x: 0.5, y: 0.0)
+        iconLayer.contentsGravity = .resizeAspect
+        iconLayer.contents = icon.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        iconLayer.contentsScale = NSScreen.main?.backingScaleFactor ?? 2.0
+        iconLayer.shadowColor = NSColor.black.cgColor
+        iconLayer.shadowOpacity = 0.16
+        iconLayer.shadowRadius = 4
+        iconLayer.shadowOffset = CGSize(width: 0, height: -2)
+        layer?.addSublayer(iconLayer)
 
         highlightRing.borderWidth = 2.5
         highlightRing.borderColor = NSColor.controlAccentColor.cgColor
@@ -1061,8 +1190,8 @@ private final class DockItemTileView: NSView {
         layer?.addSublayer(highlightRing)
 
         runningDot.wantsLayer = true
-        runningDot.layer?.cornerRadius = 2.2
-        runningDot.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.78).cgColor
+        runningDot.layer?.cornerRadius = 2.0
+        runningDot.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.80).cgColor
         runningDot.isHidden = !isRunning
         addSubview(runningDot)
     }
@@ -1074,22 +1203,54 @@ private final class DockItemTileView: NSView {
     override func layout() {
         super.layout()
         let iconSide = min(bounds.width, max(0, bounds.height - 6))
-        imageView.frame = CGRect(
-            x: (bounds.width - iconSide) / 2,
-            y: 6,
-            width: iconSide,
-            height: iconSide
-        )
-        highlightRing.frame = imageView.frame.insetBy(dx: -3, dy: -3)
-        highlightRing.cornerRadius = max(8, iconSide * 0.22)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        iconLayer.bounds = CGRect(x: 0, y: 0, width: iconSide, height: iconSide)
+        iconLayer.position = CGPoint(x: bounds.midX, y: 6)
+        iconLayer.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2.0
 
-        let dotSize: CGFloat = 4.4
+        highlightRing.frame = CGRect(x: (bounds.width - iconSide) / 2 - 3, y: 3, width: iconSide + 6, height: iconSide + 6)
+        highlightRing.cornerRadius = max(8, iconSide * 0.22)
+        CATransaction.commit()
+
+        let dotSize: CGFloat = 4.0
         runningDot.frame = CGRect(
             x: (bounds.width - dotSize) / 2,
             y: 0,
             width: dotSize,
             height: dotSize
         )
+    }
+
+    /// Advances smooth damped hover magnification by one display tick.
+    /// Returns true while still interpolating toward targetScale.
+    func stepScale(smoothing: CGFloat) -> Bool {
+        let diff = targetScale - currentScale
+        if abs(diff) < 0.0012 {
+            if currentScale != targetScale {
+                currentScale = targetScale
+                applyTransform()
+            }
+            return false
+        }
+        currentScale += diff * smoothing
+        applyTransform()
+        return true
+    }
+
+    private func applyTransform() {
+        let zoomProgress = max(0, currentScale - 1.0)
+        currentLiftY = zoomProgress * 14.0
+
+        var t = CATransform3DIdentity
+        t = CATransform3DTranslate(t, 0, currentLiftY, 0)
+        t = CATransform3DScale(t, currentScale, currentScale, 1.0)
+        iconLayer.transform = t
+
+        // Elevate hovered icon cleanly above neighbors with deeper shadow.
+        layer?.zPosition = zoomProgress * 100.0
+        iconLayer.shadowOpacity = Float(0.16 + min(0.24, zoomProgress * 0.55))
+        iconLayer.shadowRadius = 4.0 + zoomProgress * 14.0
     }
 
     func setRunning(_ running: Bool) {
@@ -1102,10 +1263,10 @@ private final class DockItemTileView: NSView {
 
     func playBounceAnimation() {
         let bounce = CAKeyframeAnimation(keyPath: "transform.translation.y")
-        bounce.values = [0, 14, 0, 7, 0]
+        bounce.values = [currentLiftY, currentLiftY + 14, currentLiftY, currentLiftY + 7, currentLiftY]
         bounce.keyTimes = [0, 0.28, 0.56, 0.78, 1.0]
         bounce.duration = 0.46
         bounce.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        imageView.layer?.add(bounce, forKey: "dockBounce")
+        iconLayer.add(bounce, forKey: "dockBounce")
     }
 }

@@ -8,7 +8,7 @@ public final class ScrollGestureEngine {
     public var activePopoverFrameProvider: () -> CGRect? = { nil }
     public var isInteractionActiveProvider: () -> Bool = { false }
     public var thresholdsProvider: () -> GestureThresholds = { GestureThresholds() }
-    public var autoHideSettingsProvider: () -> (enabled: Bool, delay: Double) = { (true, 0.5) }
+    public var autoHideSettingsProvider: () -> (enabled: Bool, delay: Double) = { (true, 0.55) }
 
     public var onReveal: ((NSScreen) -> Void)?
     public var onHide: (() -> Void)?
@@ -22,6 +22,7 @@ public final class ScrollGestureEngine {
     // Active ONLY while DockDock is visible (zero idle overhead when hidden).
     private var visibleMouseMoveMonitor: Any?
     private var visibleGlobalClickMonitor: Any?
+    private var visibleMouseUpMonitor: Any?
     private var hideWorkItem: DispatchWorkItem?
     private var lastShownScreen: NSScreen?
 
@@ -46,7 +47,6 @@ public final class ScrollGestureEngine {
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, self.isDockVisibleProvider() else { return event }
-            // Only intercept navigation keys when our dock panel is key or popover is not editing text.
             if let firstResponder = event.window?.firstResponder, firstResponder is NSTextView {
                 return event
             }
@@ -111,7 +111,8 @@ public final class ScrollGestureEngine {
             cancelAutoHide()
             return
         }
-        if isInteractionActiveProvider() {
+        // Never auto-hide while a drag, context menu, dialog, or held mouse button is active.
+        if isInteractionActiveProvider() || NSEvent.pressedMouseButtons != 0 {
             cancelAutoHide()
             return
         }
@@ -133,14 +134,27 @@ public final class ScrollGestureEngine {
             }
         }
 
+        visibleMouseUpMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseUp, .rightMouseUp]) { [weak self] _ in
+            Task { @MainActor in
+                // Re-evaluate safe zone gently after a drag or click finishes.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                    self?.evaluateCursorSafeZone()
+                }
+            }
+        }
+
         visibleGlobalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.isDockVisibleProvider() else { return }
                 if self.isInteractionActiveProvider() { return }
                 let mouse = NSEvent.mouseLocation
-                if !self.isPointerInsideCustomOrPopover(mouse) {
-                    self.onHide?()
+                // Do NOT hide on mouseDown inside DockDock, popover, or the native macOS Dock
+                // (so dragging an icon from the official macOS Dock toward DockDock keeps DockDock open).
+                if self.isPointerInsideCustomOrPopover(mouse) || self.isPointerInsideNativeDock(mouse) {
+                    self.cancelAutoHide()
+                    return
                 }
+                self.onHide?()
             }
         }
     }
@@ -154,6 +168,10 @@ public final class ScrollGestureEngine {
             NSEvent.removeMonitor(monitor)
             visibleGlobalClickMonitor = nil
         }
+        if let monitor = visibleMouseUpMonitor {
+            NSEvent.removeMonitor(monitor)
+            visibleMouseUpMonitor = nil
+        }
     }
 
     private func scheduleAutoHide(delay: Double) {
@@ -161,7 +179,7 @@ public final class ScrollGestureEngine {
         let item = DispatchWorkItem { [weak self] in
             Task { @MainActor in
                 guard let self, self.isDockVisibleProvider() else { return }
-                if self.isInteractionActiveProvider() { return }
+                if self.isInteractionActiveProvider() || NSEvent.pressedMouseButtons != 0 { return }
                 if !self.isPointerInsideSafeZone(NSEvent.mouseLocation) {
                     self.onHide?()
                 }
@@ -175,7 +193,6 @@ public final class ScrollGestureEngine {
     private func handleScrollEvent(_ event: NSEvent) -> Bool {
         let mouse = NSEvent.mouseLocation
 
-        // Do not hijack scroll when scrolling inside an open folder stack popover.
         if let popoverFrame = activePopoverFrameProvider(), popoverFrame.contains(mouse) {
             return false
         }
@@ -190,7 +207,6 @@ public final class ScrollGestureEngine {
             return false
         }
 
-        // Support Shift + vertical mouse wheel as horizontal drawer switch.
         var deltaX = Double(event.scrollingDeltaX)
         var deltaY = Double(event.scrollingDeltaY)
         if !event.hasPreciseScrollingDeltas,
@@ -232,6 +248,12 @@ public final class ScrollGestureEngine {
         return true
     }
 
+    private func isPointerInsideNativeDock(_ point: CGPoint) -> Bool {
+        let screen = lastShownScreen ?? NativeDockGeometry.screen(containing: point)
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        return metrics.scrollTriggerZone.contains(point)
+    }
+
     private func isPointerInsideCustomOrPopover(_ point: CGPoint) -> Bool {
         if let customFrame = customDockFrameProvider(), customFrame.insetBy(dx: -8, dy: -8).contains(point) {
             return true
@@ -251,15 +273,14 @@ public final class ScrollGestureEngine {
         if metrics.scrollTriggerZone.contains(point) {
             return true
         }
-        // Bridge zone connecting the native Dock and DockDock so moving vertically between them never triggers hide.
         if let customFrame = customDockFrameProvider() {
-            let bridgeMinX = min(customFrame.minX, metrics.dockFrame.minX) - 24
-            let bridgeMaxX = max(customFrame.maxX, metrics.dockFrame.maxX) + 24
+            let bridgeMinX = min(customFrame.minX, metrics.dockFrame.minX) - 28
+            let bridgeMaxX = max(customFrame.maxX, metrics.dockFrame.maxX) + 28
             let bridgeRect = CGRect(
                 x: bridgeMinX,
                 y: metrics.screenFrame.minY,
                 width: bridgeMaxX - bridgeMinX,
-                height: customFrame.maxY - metrics.screenFrame.minY + 12
+                height: customFrame.maxY - metrics.screenFrame.minY + 14
             )
             if bridgeRect.contains(point) {
                 return true

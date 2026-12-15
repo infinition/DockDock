@@ -42,6 +42,7 @@ public final class DockController: DockContentViewDelegate {
         folderStack.dismiss()
         gestureEngine.stop()
         runningApps.stop()
+        store.stopCloudWatcher()
         panel.orderOut(nil)
     }
 
@@ -246,7 +247,8 @@ public final class DockController: DockContentViewDelegate {
 
     private func computeShownFrame(metrics: NativeDockMetrics) -> CGRect {
         let maxW = max(320, metrics.screenFrame.width - 32)
-        let size = contentView.preferredPanelSize(maxWidth: maxW)
+        let screen = activeScreen ?? NativeDockGeometry.screen(containing: metrics.screenFrame.origin)
+        let size = contentView.preferredPanelSize(maxWidth: maxW, screen: screen)
         let x = round(metrics.screenFrame.midX - size.width / 2)
         // Subtract pillBottomInset (12) so the glass pill rests at exact gap above native Dock.
         let y = round(metrics.dockTopY + CGFloat(store.settings.gapAboveNativeDock) - 12)
@@ -467,6 +469,11 @@ public final class DockController: DockContentViewDelegate {
 
     public func dockContentView(_ view: DockContentView, didRequestAddItems: Void) {
         presentAddItemsPanel(forDrawerIndex: store.activeDrawerIndex)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestAddSingleURL url: URL) {
+        store.addItems(from: [url], toDrawerAt: store.activeDrawerIndex)
+        refreshPanelContentsAndGeometry(slideDirection: 0)
     }
 
     public func dockContentView(_ view: DockContentView, didRequestNewDrawer: Void) {

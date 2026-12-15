@@ -40,6 +40,54 @@ public enum NativeDockGeometry {
         return NSScreen.main ?? NSScreen.screens.first!
     }
 
+    /// Returns the actual rendered icon size of the user's native macOS Dock on the given screen.
+    public static func renderedIconSize(for screen: NSScreen? = nil) -> CGFloat {
+        let targetScreen = screen ?? NSScreen.main ?? NSScreen.screens.first
+        let dockDefaults = UserDefaults(suiteName: "com.apple.dock")
+        let configuredTile = CGFloat(dockDefaults?.double(forKey: "tilesize") ?? 0)
+
+        if let s = targetScreen {
+            let bottomInset = s.visibleFrame.minY - s.frame.minY
+            if bottomInset >= 32 {
+                // macOS Dock pill has ~4pt bottom margin and ~18pt combined vertical chrome/padding.
+                let rendered = round(bottomInset - 22)
+                let bounded = configuredTile > 0 ? min(configuredTile, rendered) : rendered
+                return min(max(bounded, 32), 72)
+            }
+        }
+
+        if configuredTile >= 32 {
+            return min(max(round(configuredTile), 32), 68)
+        }
+        return 52
+    }
+
+    /// Reads persistent apps and folders currently pinned in the native macOS Dock (no permissions required).
+    public static func nativeDockPersistentURLs() -> [URL] {
+        guard let dockDefaults = UserDefaults(suiteName: "com.apple.dock") else { return [] }
+        var urls: [URL] = []
+        var seen = Set<String>()
+
+        let sections = ["persistent-apps", "persistent-others"]
+        for key in sections {
+            guard let entries = dockDefaults.array(forKey: key) as? [[String: Any]] else { continue }
+            for entry in entries {
+                guard let tileData = entry["tile-data"] as? [String: Any],
+                      let fileData = tileData["file-data"] as? [String: Any],
+                      let urlString = fileData["_CFURLString"] as? String,
+                      let url = URL(string: urlString)?.standardizedFileURL else {
+                    continue
+                }
+                let path = url.path
+                if FileManager.default.fileExists(atPath: path), !seen.contains(path) {
+                    seen.insert(path)
+                    urls.append(url)
+                }
+            }
+        }
+        return urls
+    }
+
     public static func metrics(for screen: NSScreen) -> NativeDockMetrics {
         let frame = screen.frame
         let visible = screen.visibleFrame
@@ -56,7 +104,7 @@ public enum NativeDockGeometry {
 
         // Zero-permission fallback using NSScreen.visibleFrame (exact height for always-visible bottom Dock).
         if bottomInset >= 4 {
-            let estimatedWidth = min(frame.width * 0.85, max(frame.width * 0.55, 520))
+            let estimatedWidth = min(frame.width * 0.88, max(frame.width * 0.60, 560))
             let dockRect = CGRect(
                 x: frame.midX - estimatedWidth / 2,
                 y: frame.minY,
@@ -88,7 +136,6 @@ public enum NativeDockGeometry {
             return nil
         }
 
-        // Convert AX top-left coordinates (relative to primary screen top) to AppKit bottom-left coordinates.
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
 
         for child in children {

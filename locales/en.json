@@ -35,6 +35,7 @@
   "context.rename_drawer": "Rename Drawer...",
   "context.delete_drawer": "Delete Drawer",
   "context.add_items": "Add Apps or Folders...",
+  "context.add_from_macos_dock": "Add from macOS Dock",
   "context.settings": "Settings...",
 
   "folder.empty": "This folder is empty",
@@ -73,8 +74,13 @@
   "settings.general.launch_at_login_hint": "Start DockDock automatically when you sign in to macOS.",
   "settings.general.running_indicators": "Show running app indicators",
   "settings.general.drawer_bar": "Show drawer title and page dots",
+  "settings.general.icloud_sync": "Sync settings via iCloud Drive",
+  "settings.general.icloud_sync_active": "Synced via iCloud Drive (DockDock/config.json).",
+  "settings.general.icloud_sync_local": "Saved locally in Application Support.",
+  "settings.general.icloud_sync_unavailable": "iCloud Drive is not available on this Mac. Using local storage.",
   "settings.general.reset_defaults": "Reset to Defaults...",
 
+  "settings.appearance.match_native_dock": "Match macOS Dock icon size",
   "settings.appearance.icon_size": "Icon size",
   "settings.appearance.magnification": "Magnification on hover",
   "settings.appearance.magnification_scale": "Magnification scale",

@@ -69,4 +69,25 @@ final class DockStoreTests: XCTestCase {
         XCTAssertTrue(store.switchDrawer(by: 1))
         XCTAssertEqual(store.activeDrawerIndex, 1)
     }
+
+    func testCloudMirrorSyncAndReload() throws {
+        let localURL = tempDir.appendingPathComponent("local/config.json")
+        let fakeCloudRoot = tempDir.appendingPathComponent("CloudDocs", isDirectory: true)
+        let cloudURL = fakeCloudRoot.appendingPathComponent("DockDock/config.json")
+        try FileManager.default.createDirectory(at: fakeCloudRoot, withIntermediateDirectories: true)
+
+        let store = DockStore(configURL: localURL, cloudConfigURL: cloudURL, localizer: Localizer())
+        XCTAssertTrue(store.isUsingICloudSync)
+        store.addDrawer(name: "CloudDrawer")
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cloudURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: localURL.path))
+
+        // Simulate a fresh Mac loading only from the synced cloud file.
+        let freshLocalURL = tempDir.appendingPathComponent("freshLocal/config.json")
+        let secondMac = DockStore(configURL: freshLocalURL, cloudConfigURL: cloudURL, localizer: Localizer())
+        XCTAssertTrue(secondMac.drawers.contains(where: { $0.name == "CloudDrawer" }))
+        store.stopCloudWatcher()
+        secondMac.stopCloudWatcher()
+    }
 }

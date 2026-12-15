@@ -95,12 +95,8 @@ struct FolderStackContentView: View {
             contentArea
         }
         .frame(width: 420, height: 340)
-        .background(VisualEffectBackground(material: .popover, blendingMode: .behindWindow))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.white.opacity(0.20), lineWidth: 1)
-        )
+        .background(GlassBackdropRepresentable(cornerRadius: 18))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
     private var headerBar: some View {
@@ -221,21 +217,15 @@ private struct FolderEntryCell: View {
     }
 }
 
-struct VisualEffectBackground: NSViewRepresentable {
-    let material: NSVisualEffectView.Material
-    let blendingMode: NSVisualEffectView.BlendingMode
+struct GlassBackdropRepresentable: NSViewRepresentable {
+    let cornerRadius: CGFloat
 
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = material
-        view.blendingMode = blendingMode
-        view.state = .active
-        return view
+    func makeNSView(context: Context) -> GlassBackdropView {
+        GlassBackdropView(cornerRadius: cornerRadius)
     }
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
-        nsView.material = material
-        nsView.blendingMode = blendingMode
+    func updateNSView(_ nsView: GlassBackdropView, context: Context) {
+        nsView.cornerRadius = cornerRadius
     }
 }
 
