@@ -1,0 +1,545 @@
+import AppKit
+import Combine
+import Foundation
+
+@MainActor
+public final class DockController: DockContentViewDelegate {
+    public let store: DockStore
+    public let localizer: Localizer
+    public let runningApps: RunningAppsMonitor
+
+    private let gestureEngine: ScrollGestureEngine
+    private let panel: DockPanel
+    private let contentView: DockContentView
+    private let folderStack: FolderStackPanelController
+    private let menuBar: MenuBarController
+    private var settingsController: SettingsWindowController?
+
+    private var cancellables = Set<AnyCancellable>()
+    private var isDockVisible = false
+    private var isModalDialogOpen = false
+    private var activeScreen: NSScreen?
+
+    public init(store: DockStore = DockStore(), localizer: Localizer = .shared) {
+        self.store = store
+        self.localizer = localizer
+        self.runningApps = RunningAppsMonitor()
+        self.gestureEngine = ScrollGestureEngine()
+        self.folderStack = FolderStackPanelController()
+        self.contentView = DockContentView(store: store, localizer: localizer, runningApps: runningApps)
+        self.panel = DockPanel(contentRect: NSRect(x: 0, y: 0, width: 480, height: 150))
+        self.menuBar = MenuBarController(store: store, localizer: localizer)
+
+        panel.contentView = contentView
+        contentView.delegate = self
+
+        wireCallbacks()
+        observeState()
+        gestureEngine.start()
+    }
+
+    public func stop() {
+        folderStack.dismiss()
+        gestureEngine.stop()
+        runningApps.stop()
+        panel.orderOut(nil)
+    }
+
+    private func wireCallbacks() {
+        runningApps.onChange = { [weak self] in
+            self?.contentView.refreshRunningIndicators()
+        }
+
+        folderStack.onDismiss = { [weak self] in
+            self?.gestureEngine.evaluateCursorSafeZone()
+        }
+
+        gestureEngine.isDockVisibleProvider = { [weak self] in
+            self?.isDockVisible ?? false
+        }
+        gestureEngine.customDockFrameProvider = { [weak self] in
+            guard let self, self.isDockVisible else { return nil }
+            let pillInWindow = self.contentView.glassPillFrameInWindow
+            let pillInScreen = self.panel.convertToScreen(pillInWindow)
+            return pillInScreen.union(self.panel.frame)
+        }
+        gestureEngine.activePopoverFrameProvider = { [weak self] in
+            self?.folderStack.panelFrame
+        }
+        gestureEngine.isInteractionActiveProvider = { [weak self] in
+            guard let self else { return false }
+            return self.contentView.isInteractionActive || self.folderStack.isVisible || self.isModalDialogOpen
+        }
+        gestureEngine.thresholdsProvider = { [weak self] in
+            guard let s = self?.store.settings else { return GestureThresholds() }
+            return GestureThresholds(
+                verticalThreshold: s.verticalScrollThreshold,
+                horizontalThreshold: s.horizontalScrollThreshold,
+                naturalHorizontalSwipe: s.naturalHorizontalSwipe,
+                invertVerticalReveal: s.invertVerticalReveal
+            )
+        }
+        gestureEngine.autoHideSettingsProvider = { [weak self] in
+            guard let s = self?.store.settings else { return (true, 0.5) }
+            return (s.autoHideOnMouseLeave, s.hideDelay)
+        }
+
+        gestureEngine.onReveal = { [weak self] screen in
+            self?.showDock(on: screen)
+        }
+        gestureEngine.onHide = { [weak self] in
+            self?.hideDock()
+        }
+        gestureEngine.onSwitchDrawer = { [weak self] delta in
+            self?.switchDrawer(by: delta)
+        }
+
+        menuBar.isDockVisibleProvider = { [weak self] in
+            self?.isDockVisible ?? false
+        }
+        menuBar.onToggleDock = { [weak self] in
+            guard let self else { return }
+            if self.isDockVisible {
+                self.hideDock()
+            } else {
+                let screen = NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+                self.showDock(on: screen)
+            }
+        }
+        menuBar.onSelectDrawer = { [weak self] index in
+            guard let self else { return }
+            let delta = index - self.store.activeDrawerIndex
+            self.store.selectDrawer(at: index)
+            if !self.isDockVisible {
+                let screen = NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+                self.showDock(on: screen)
+            } else {
+                self.refreshPanelContentsAndGeometry(slideDirection: delta == 0 ? 0 : (delta > 0 ? 1 : -1))
+            }
+        }
+        menuBar.onAddItems = { [weak self] in
+            guard let self else { return }
+            self.presentAddItemsPanel(forDrawerIndex: self.store.activeDrawerIndex)
+        }
+        menuBar.onNewDrawer = { [weak self] in
+            self?.presentNewDrawerDialog()
+        }
+        menuBar.onOpenSettings = { [weak self] in
+            self?.openSettings()
+        }
+        menuBar.onQuit = {
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func observeState() {
+        store.$settings
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshPanelContentsAndGeometry(slideDirection: 0)
+                }
+            }
+            .store(in: &cancellables)
+
+        store.$drawers
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.refreshPanelContentsAndGeometry(slideDirection: 0)
+                }
+            }
+            .store(in: &cancellables)
+
+        localizer.$currentCode
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor in
+                    self?.contentView.reloadData(animatedSlideDirection: 0)
+                }
+            }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - Show / Hide / Drawer Switching
+
+    public func showDock(on screen: NSScreen) {
+        activeScreen = screen
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        let targetFrame = computeShownFrame(metrics: metrics)
+
+        if isDockVisible {
+            panel.setFrame(targetFrame, display: true)
+            return
+        }
+
+        isDockVisible = true
+        contentView.reloadData(animatedSlideDirection: 0)
+
+        // Start tucked behind the native macOS Dock and slide smoothly upward into place.
+        let hiddenStartY = max(metrics.screenFrame.minY, targetFrame.minY - min(metrics.dockFrame.height, 64))
+        let startFrame = CGRect(
+            x: targetFrame.minX,
+            y: hiddenStartY,
+            width: targetFrame.width,
+            height: targetFrame.height
+        )
+
+        panel.setFrame(startFrame, display: false)
+        panel.alphaValue = 0.0
+        panel.orderFrontRegardless()
+
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.22
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(targetFrame, display: true)
+            panel.animator().alphaValue = 1.0
+        }
+
+        gestureEngine.notifyVisibilityChanged(visible: true, screen: screen)
+    }
+
+    public func hideDock() {
+        guard isDockVisible else { return }
+        folderStack.dismiss()
+        isDockVisible = false
+        contentView.clearHoverState()
+        gestureEngine.notifyVisibilityChanged(visible: false)
+
+        let screen = activeScreen ?? NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        let current = panel.frame
+        let endY = max(metrics.screenFrame.minY, current.minY - min(metrics.dockFrame.height, 56))
+        let endFrame = CGRect(x: current.minX, y: endY, width: current.width, height: current.height)
+
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.17
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().setFrame(endFrame, display: true)
+            panel.animator().alphaValue = 0.0
+        }, completionHandler: { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.isDockVisible else { return }
+                self.panel.orderOut(nil)
+            }
+        })
+    }
+
+    public func switchDrawer(by delta: Int) {
+        guard store.switchDrawer(by: delta) else { return }
+        folderStack.dismiss()
+        refreshPanelContentsAndGeometry(slideDirection: delta > 0 ? 1 : -1)
+    }
+
+    private func refreshPanelContentsAndGeometry(slideDirection: Int) {
+        contentView.reloadData(animatedSlideDirection: slideDirection)
+        guard isDockVisible else { return }
+        let screen = activeScreen ?? NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        let targetFrame = computeShownFrame(metrics: metrics)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.16
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            panel.animator().setFrame(targetFrame, display: true)
+        }
+    }
+
+    private func computeShownFrame(metrics: NativeDockMetrics) -> CGRect {
+        let maxW = max(320, metrics.screenFrame.width - 32)
+        let size = contentView.preferredPanelSize(maxWidth: maxW)
+        let x = round(metrics.screenFrame.midX - size.width / 2)
+        // Subtract pillBottomInset (12) so the glass pill rests at exact gap above native Dock.
+        let y = round(metrics.dockTopY + CGFloat(store.settings.gapAboveNativeDock) - 12)
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    // MARK: - Settings & Dialogs
+
+    public func openSettings() {
+        if settingsController == nil {
+            settingsController = SettingsWindowController(
+                store: store,
+                localizer: localizer,
+                onAddItemsToDrawer: { [weak self] drawerIndex in
+                    self?.presentAddItemsPanel(forDrawerIndex: drawerIndex)
+                },
+                onResetRequested: { [weak self] in
+                    self?.presentResetConfirmation()
+                }
+            )
+        }
+        settingsController?.showWindowAndActivate()
+    }
+
+    private func presentAddItemsPanel(forDrawerIndex drawerIndex: Int) {
+        isModalDialogOpen = true
+        defer {
+            isModalDialogOpen = false
+            gestureEngine.evaluateCursorSafeZone()
+        }
+
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.treatsFilePackagesAsDirectories = false
+        panel.prompt = localizer.tr("dialog.add_panel_prompt")
+        panel.message = localizer.tr("dialog.add_panel_message")
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+
+        NSApp.activate(ignoringOtherApps: true)
+        if panel.runModal() == .OK, !panel.urls.isEmpty {
+            store.addItems(from: panel.urls, toDrawerAt: drawerIndex)
+            if drawerIndex == store.activeDrawerIndex {
+                refreshPanelContentsAndGeometry(slideDirection: 0)
+            }
+        }
+    }
+
+    private func presentNewDrawerDialog() {
+        isModalDialogOpen = true
+        defer {
+            isModalDialogOpen = false
+            gestureEngine.evaluateCursorSafeZone()
+        }
+
+        let alert = NSAlert()
+        alert.messageText = localizer.tr("dialog.new_drawer_title")
+        alert.informativeText = localizer.tr("dialog.new_drawer_message")
+        alert.addButton(withTitle: localizer.tr("dialog.create"))
+        alert.addButton(withTitle: localizer.tr("dialog.cancel"))
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.placeholderString = localizer.tr("dialog.drawer_name_placeholder")
+        alert.accessoryView = field
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.addDrawer(name: field.stringValue)
+            refreshPanelContentsAndGeometry(slideDirection: 1)
+        }
+    }
+
+    private func presentRenameCurrentDrawerDialog() {
+        isModalDialogOpen = true
+        defer {
+            isModalDialogOpen = false
+            gestureEngine.evaluateCursorSafeZone()
+        }
+
+        let current = store.activeDrawer
+        let alert = NSAlert()
+        alert.messageText = localizer.tr("dialog.rename_drawer_title")
+        alert.informativeText = localizer.tr("dialog.rename_drawer_message")
+        alert.addButton(withTitle: localizer.tr("dialog.rename"))
+        alert.addButton(withTitle: localizer.tr("dialog.cancel"))
+
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = current.name
+        field.placeholderString = localizer.tr("dialog.drawer_name_placeholder")
+        alert.accessoryView = field
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.renameDrawer(id: current.id, to: field.stringValue)
+            refreshPanelContentsAndGeometry(slideDirection: 0)
+        }
+    }
+
+    private func presentDeleteCurrentDrawerDialog() {
+        guard store.drawers.count > 1 else { return }
+        isModalDialogOpen = true
+        defer {
+            isModalDialogOpen = false
+            gestureEngine.evaluateCursorSafeZone()
+        }
+
+        let current = store.activeDrawer
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = localizer.tr("dialog.confirm_delete_drawer_title", current.name)
+        alert.informativeText = localizer.tr("dialog.confirm_delete_drawer_message")
+        alert.addButton(withTitle: localizer.tr("dialog.delete"))
+        alert.addButton(withTitle: localizer.tr("dialog.cancel"))
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.deleteDrawer(id: current.id)
+            refreshPanelContentsAndGeometry(slideDirection: -1)
+        }
+    }
+
+    private func presentResetConfirmation() {
+        isModalDialogOpen = true
+        defer {
+            isModalDialogOpen = false
+            gestureEngine.evaluateCursorSafeZone()
+        }
+
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = localizer.tr("dialog.reset_title")
+        alert.informativeText = localizer.tr("dialog.reset_message")
+        alert.addButton(withTitle: localizer.tr("dialog.reset_confirm"))
+        alert.addButton(withTitle: localizer.tr("dialog.cancel"))
+
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn {
+            store.resetToDefaults()
+            refreshPanelContentsAndGeometry(slideDirection: 0)
+        }
+    }
+
+    // MARK: - DockContentViewDelegate
+
+    public func dockContentView(_ view: DockContentView, didClickItem item: DockItem, anchorRectInScreen: CGRect) {
+        switch item.kind {
+        case .application:
+            folderStack.dismiss()
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            NSWorkspace.shared.openApplication(at: item.url, configuration: config) { _, _ in }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                self?.hideDock()
+            }
+
+        case .folder:
+            if item.folderDisplayMode == .stackGrid {
+                let screen = activeScreen ?? NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+                folderStack.show(
+                    folderURL: item.url,
+                    anchoredAbove: anchorRectInScreen,
+                    on: screen,
+                    localizer: localizer,
+                    onOpenEntry: { [weak self] url in
+                        NSWorkspace.shared.open(url)
+                        self?.hideDock()
+                    },
+                    onOpenInFinder: { [weak self] url in
+                        NSWorkspace.shared.open(url)
+                        self?.hideDock()
+                    }
+                )
+            } else {
+                NSWorkspace.shared.open(item.url)
+                hideDock()
+            }
+
+        case .file:
+            folderStack.dismiss()
+            NSWorkspace.shared.open(item.url)
+            hideDock()
+        }
+    }
+
+    public func dockContentView(_ view: DockContentView, didDropExternalURLs urls: [URL], ontoApp item: DockItem) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = true
+        NSWorkspace.shared.open(urls, withApplicationAt: item.url, configuration: config) { _, _ in }
+    }
+
+    public func dockContentView(_ view: DockContentView, didDropExternalURLs urls: [URL], atIndex index: Int) {
+        store.addItems(from: urls, toDrawerAt: store.activeDrawerIndex, insertAt: index)
+        refreshPanelContentsAndGeometry(slideDirection: 0)
+    }
+
+    public func dockContentView(_ view: DockContentView, didReorderItemFrom sourceIndex: Int, to destinationIndex: Int) {
+        store.moveItem(inDrawerAt: store.activeDrawerIndex, from: sourceIndex, to: destinationIndex)
+        refreshPanelContentsAndGeometry(slideDirection: 0)
+    }
+
+    public func dockContentView(_ view: DockContentView, didDragRemoveItem item: DockItem) {
+        store.removeItem(id: item.id)
+        refreshPanelContentsAndGeometry(slideDirection: 0)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestSelectDrawer index: Int) {
+        let delta = index - store.activeDrawerIndex
+        guard delta != 0 else { return }
+        store.selectDrawer(at: index)
+        folderStack.dismiss()
+        refreshPanelContentsAndGeometry(slideDirection: delta > 0 ? 1 : -1)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestSwitchDrawer delta: Int) {
+        switchDrawer(by: delta)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestAddItems: Void) {
+        presentAddItemsPanel(forDrawerIndex: store.activeDrawerIndex)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestNewDrawer: Void) {
+        presentNewDrawerDialog()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestRenameCurrentDrawer: Void) {
+        presentRenameCurrentDrawerDialog()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestDeleteCurrentDrawer: Void) {
+        presentDeleteCurrentDrawerDialog()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestSettings: Void) {
+        openSettings()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestRemoveItem item: DockItem) {
+        store.removeItem(id: item.id)
+        refreshPanelContentsAndGeometry(slideDirection: 0)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestOpenInFinder item: DockItem) {
+        NSWorkspace.shared.open(item.url)
+        hideDock()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestRevealInFinder item: DockItem) {
+        NSWorkspace.shared.activateFileViewerSelecting([item.url])
+        hideDock()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestOpenAsStack item: DockItem, anchorRectInScreen: CGRect) {
+        let screen = activeScreen ?? NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+        folderStack.show(
+            folderURL: item.url,
+            anchoredAbove: anchorRectInScreen,
+            on: screen,
+            localizer: localizer,
+            onOpenEntry: { [weak self] url in
+                NSWorkspace.shared.open(url)
+                self?.hideDock()
+            },
+            onOpenInFinder: { [weak self] url in
+                NSWorkspace.shared.open(url)
+                self?.hideDock()
+            }
+        )
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestSetFolderMode mode: FolderDisplayMode, for item: DockItem) {
+        store.setFolderDisplayMode(mode, forItemID: item.id)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestMoveItem item: DockItem, toDrawerIndex targetIndex: Int) {
+        store.moveItem(id: item.id, fromDrawerAt: store.activeDrawerIndex, toDrawerAt: targetIndex)
+        refreshPanelContentsAndGeometry(slideDirection: 0)
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestQuitApp item: DockItem) {
+        runningApps.runningApplication(for: item.path)?.terminate()
+    }
+
+    public func dockContentView(_ view: DockContentView, didRequestHideApp item: DockItem) {
+        runningApps.runningApplication(for: item.path)?.hide()
+    }
+
+    public func dockContentView(_ view: DockContentView, interactionStateChanged active: Bool) {
+        if active {
+            gestureEngine.cancelAutoHide()
+        } else {
+            gestureEngine.evaluateCursorSafeZone()
+        }
+    }
+}

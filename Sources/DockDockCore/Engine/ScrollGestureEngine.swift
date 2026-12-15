@@ -1,0 +1,270 @@
+import AppKit
+import Foundation
+
+@MainActor
+public final class ScrollGestureEngine {
+    public var isDockVisibleProvider: () -> Bool = { false }
+    public var customDockFrameProvider: () -> CGRect? = { nil }
+    public var activePopoverFrameProvider: () -> CGRect? = { nil }
+    public var isInteractionActiveProvider: () -> Bool = { false }
+    public var thresholdsProvider: () -> GestureThresholds = { GestureThresholds() }
+    public var autoHideSettingsProvider: () -> (enabled: Bool, delay: Double) = { (true, 0.5) }
+
+    public var onReveal: ((NSScreen) -> Void)?
+    public var onHide: (() -> Void)?
+    public var onSwitchDrawer: ((Int) -> Void)?
+
+    private let classifier = GestureClassifier()
+    private var globalScrollMonitor: Any?
+    private var localScrollMonitor: Any?
+    private var localKeyMonitor: Any?
+
+    // Active ONLY while DockDock is visible (zero idle overhead when hidden).
+    private var visibleMouseMoveMonitor: Any?
+    private var visibleGlobalClickMonitor: Any?
+    private var hideWorkItem: DispatchWorkItem?
+    private var lastShownScreen: NSScreen?
+
+    public init() {}
+
+    public func start() {
+        stop()
+
+        globalScrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            Task { @MainActor in
+                self?.handleScrollEvent(event)
+            }
+        }
+
+        localScrollMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self else { return event }
+            if self.handleScrollEvent(event) {
+                return nil
+            }
+            return event
+        }
+
+        localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, self.isDockVisibleProvider() else { return event }
+            // Only intercept navigation keys when our dock panel is key or popover is not editing text.
+            if let firstResponder = event.window?.firstResponder, firstResponder is NSTextView {
+                return event
+            }
+            switch event.keyCode {
+            case 53: // Escape
+                self.onHide?()
+                return nil
+            case 123: // Left arrow
+                self.onSwitchDrawer?(-1)
+                return nil
+            case 124: // Right arrow
+                self.onSwitchDrawer?(1)
+                return nil
+            default:
+                return event
+            }
+        }
+    }
+
+    public func stop() {
+        cancelAutoHide()
+        deactivateVisibleMonitors()
+
+        if let monitor = globalScrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            globalScrollMonitor = nil
+        }
+        if let monitor = localScrollMonitor {
+            NSEvent.removeMonitor(monitor)
+            localScrollMonitor = nil
+        }
+        if let monitor = localKeyMonitor {
+            NSEvent.removeMonitor(monitor)
+            localKeyMonitor = nil
+        }
+    }
+
+    public func notifyVisibilityChanged(visible: Bool, screen: NSScreen? = nil) {
+        if visible {
+            lastShownScreen = screen
+            cancelAutoHide()
+            activateVisibleMonitors()
+        } else {
+            cancelAutoHide()
+            deactivateVisibleMonitors()
+            classifier.reset()
+        }
+    }
+
+    public func cancelAutoHide() {
+        hideWorkItem?.cancel()
+        hideWorkItem = nil
+    }
+
+    public func evaluateCursorSafeZone() {
+        guard isDockVisibleProvider() else {
+            cancelAutoHide()
+            return
+        }
+        let autoHide = autoHideSettingsProvider()
+        guard autoHide.enabled else {
+            cancelAutoHide()
+            return
+        }
+        if isInteractionActiveProvider() {
+            cancelAutoHide()
+            return
+        }
+
+        let mouse = NSEvent.mouseLocation
+        if isPointerInsideSafeZone(mouse) {
+            cancelAutoHide()
+        } else if hideWorkItem == nil {
+            scheduleAutoHide(delay: autoHide.delay)
+        }
+    }
+
+    private func activateVisibleMonitors() {
+        guard visibleMouseMoveMonitor == nil else { return }
+
+        visibleMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in
+            Task { @MainActor in
+                self?.evaluateCursorSafeZone()
+            }
+        }
+
+        visibleGlobalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isDockVisibleProvider() else { return }
+                if self.isInteractionActiveProvider() { return }
+                let mouse = NSEvent.mouseLocation
+                if !self.isPointerInsideCustomOrPopover(mouse) {
+                    self.onHide?()
+                }
+            }
+        }
+    }
+
+    private func deactivateVisibleMonitors() {
+        if let monitor = visibleMouseMoveMonitor {
+            NSEvent.removeMonitor(monitor)
+            visibleMouseMoveMonitor = nil
+        }
+        if let monitor = visibleGlobalClickMonitor {
+            NSEvent.removeMonitor(monitor)
+            visibleGlobalClickMonitor = nil
+        }
+    }
+
+    private func scheduleAutoHide(delay: Double) {
+        cancelAutoHide()
+        let item = DispatchWorkItem { [weak self] in
+            Task { @MainActor in
+                guard let self, self.isDockVisibleProvider() else { return }
+                if self.isInteractionActiveProvider() { return }
+                if !self.isPointerInsideSafeZone(NSEvent.mouseLocation) {
+                    self.onHide?()
+                }
+            }
+        }
+        hideWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
+    }
+
+    @discardableResult
+    private func handleScrollEvent(_ event: NSEvent) -> Bool {
+        let mouse = NSEvent.mouseLocation
+
+        // Do not hijack scroll when scrolling inside an open folder stack popover.
+        if let popoverFrame = activePopoverFrameProvider(), popoverFrame.contains(mouse) {
+            return false
+        }
+
+        let screen = NativeDockGeometry.screen(containing: mouse)
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        let isOverNativeDock = metrics.scrollTriggerZone.contains(mouse)
+        let isDockVisible = isDockVisibleProvider()
+        let isOverCustomDock = isDockVisible && (customDockFrameProvider()?.insetBy(dx: -16, dy: -16).contains(mouse) ?? false)
+
+        guard isOverNativeDock || isOverCustomDock else {
+            return false
+        }
+
+        // Support Shift + vertical mouse wheel as horizontal drawer switch.
+        var deltaX = Double(event.scrollingDeltaX)
+        var deltaY = Double(event.scrollingDeltaY)
+        if !event.hasPreciseScrollingDeltas,
+           event.modifierFlags.contains(.shift),
+           abs(deltaX) < 0.01,
+           abs(deltaY) > 0.01 {
+            deltaX = deltaY
+            deltaY = 0
+        }
+
+        let sample = ScrollSample(
+            deltaX: deltaX,
+            deltaY: deltaY,
+            isDirectionInverted: event.isDirectionInvertedFromDevice,
+            hasPreciseDeltas: event.hasPreciseScrollingDeltas,
+            isMomentum: !event.momentumPhase.isEmpty,
+            isGestureEnded: event.phase == .ended || event.phase == .cancelled,
+            timestamp: ProcessInfo.processInfo.systemUptime
+        )
+
+        guard let action = classifier.process(
+            sample: sample,
+            thresholds: thresholdsProvider(),
+            isDockVisible: isDockVisible,
+            isOverNativeDock: isOverNativeDock,
+            isOverCustomDock: isOverCustomDock
+        ) else {
+            return isOverCustomDock
+        }
+
+        switch action {
+        case .reveal:
+            onReveal?(screen)
+        case .hide:
+            onHide?()
+        case .switchDrawer(let delta):
+            onSwitchDrawer?(delta)
+        }
+        return true
+    }
+
+    private func isPointerInsideCustomOrPopover(_ point: CGPoint) -> Bool {
+        if let customFrame = customDockFrameProvider(), customFrame.insetBy(dx: -8, dy: -8).contains(point) {
+            return true
+        }
+        if let popoverFrame = activePopoverFrameProvider(), popoverFrame.insetBy(dx: -8, dy: -8).contains(point) {
+            return true
+        }
+        return false
+    }
+
+    private func isPointerInsideSafeZone(_ point: CGPoint) -> Bool {
+        if isPointerInsideCustomOrPopover(point) {
+            return true
+        }
+        let screen = lastShownScreen ?? NativeDockGeometry.screen(containing: point)
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        if metrics.scrollTriggerZone.contains(point) {
+            return true
+        }
+        // Bridge zone connecting the native Dock and DockDock so moving vertically between them never triggers hide.
+        if let customFrame = customDockFrameProvider() {
+            let bridgeMinX = min(customFrame.minX, metrics.dockFrame.minX) - 24
+            let bridgeMaxX = max(customFrame.maxX, metrics.dockFrame.maxX) + 24
+            let bridgeRect = CGRect(
+                x: bridgeMinX,
+                y: metrics.screenFrame.minY,
+                width: bridgeMaxX - bridgeMinX,
+                height: customFrame.maxY - metrics.screenFrame.minY + 12
+            )
+            if bridgeRect.contains(point) {
+                return true
+            }
+        }
+        return false
+    }
+}
