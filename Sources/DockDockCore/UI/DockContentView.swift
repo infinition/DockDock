@@ -296,10 +296,11 @@ public final class DockContentView: NSView, NSDraggingSource {
         drawerTitleLabel.stringValue = drawer.name
         drawerTitleLabel.sizeToFit()
 
-        drawerPrevButton.isEnabled = activeIdx > 0
-        drawerPrevButton.alphaValue = activeIdx > 0 ? 1.0 : 0.35
-        drawerNextButton.isEnabled = activeIdx < total - 1
-        drawerNextButton.alphaValue = activeIdx < total - 1 ? 1.0 : 0.35
+        let canCycle = total > 1
+        drawerPrevButton.isEnabled = canCycle
+        drawerPrevButton.alphaValue = canCycle ? 1.0 : 0.35
+        drawerNextButton.isEnabled = canCycle
+        drawerNextButton.alphaValue = canCycle ? 1.0 : 0.35
 
         for arranged in drawerDotsStack.arrangedSubviews {
             drawerDotsStack.removeArrangedSubview(arranged)

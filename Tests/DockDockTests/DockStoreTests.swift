@@ -60,12 +60,23 @@ final class DockStoreTests: XCTestCase {
         XCTAssertLessThan(reloaded.activeDrawerIndex, reloaded.drawers.count)
     }
 
-    func testSwitchDrawerBounds() {
+    func testSwitchDrawerInfiniteWrapAround() {
         let configURL = tempDir.appendingPathComponent("config2.json")
         let store = DockStore(configURL: configURL, localizer: Localizer())
-        store.selectDrawer(at: 0)
+        store.addDrawer(name: "Third")
+        let count = store.drawers.count
+        XCTAssertGreaterThanOrEqual(count, 3)
 
-        XCTAssertFalse(store.switchDrawer(by: -1))
+        // Wrap backward from first drawer to last drawer
+        store.selectDrawer(at: 0)
+        XCTAssertTrue(store.switchDrawer(by: -1))
+        XCTAssertEqual(store.activeDrawerIndex, count - 1)
+
+        // Wrap forward from last drawer back to first drawer
+        XCTAssertTrue(store.switchDrawer(by: 1))
+        XCTAssertEqual(store.activeDrawerIndex, 0)
+
+        // Normal forward step
         XCTAssertTrue(store.switchDrawer(by: 1))
         XCTAssertEqual(store.activeDrawerIndex, 1)
     }

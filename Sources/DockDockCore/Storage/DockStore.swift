@@ -128,9 +128,9 @@ public final class DockStore: ObservableObject {
 
     @discardableResult
     public func switchDrawer(by delta: Int) -> Bool {
-        guard drawers.count > 1, delta != 0 else { return false }
-        let target = activeDrawerIndex + delta
-        guard target >= 0 && target < drawers.count else { return false }
+        let count = drawers.count
+        guard count > 1, delta != 0 else { return false }
+        let target = ((activeDrawerIndex + delta) % count + count) % count
         activeDrawerIndex = target
         return true
     }
