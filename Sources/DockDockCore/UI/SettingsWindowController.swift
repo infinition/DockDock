@@ -186,7 +186,7 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                if store.settings.scrollUpAgainToFillWindow {
+                if store.settings.scrollUpAgainToFillWindow || store.settings.scrollDownToShowDesktop {
                     HStack(spacing: 8) {
                         Image(systemName: WindowFitter.isAccessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(WindowFitter.isAccessibilityGranted ? .green : .orange)

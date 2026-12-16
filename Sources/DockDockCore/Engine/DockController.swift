@@ -240,7 +240,7 @@ public final class DockController: DockContentViewDelegate {
         refreshPanelContentsAndGeometry(slideDirection: delta > 0 ? 1 : -1)
     }
 
-    /// Hides all visible regular applications (including Finder windows) to reveal the Desktop.
+    /// Hides all visible regular applications and minimizes open Finder browser windows to reveal the Desktop.
     public func showDesktopByHidingApps() {
         let regularApps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         let finder = regularApps.first { $0.bundleIdentifier == "com.apple.finder" }
@@ -256,7 +256,10 @@ public final class DockController: DockContentViewDelegate {
             }
         }
 
-        if let finder {
+        // macOS refuses NSRunningApplication.hide() on Finder when it is the sole remaining regular app,
+        // so minimize Finder's standard file browser windows via Accessibility to leave only the Desktop.
+        let hadFinderWindows = WindowFitter.finderHasVisibleNormalWindows()
+        if !WindowFitter.minimizeFinderWindows(promptIfUntrusted: hadFinderWindows), let finder {
             finder.hide()
         }
     }
