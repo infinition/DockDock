@@ -101,6 +101,7 @@
   "settings.gestures.hide_delay": "Hide delay",
   "settings.gestures.vertical_threshold": "Reveal scroll distance",
   "settings.gestures.horizontal_threshold": "Drawer swipe distance",
+  "settings.gestures.background_app_picker_horizontal_threshold": "App selection swipe distance",
   "settings.gestures.natural_horizontal": "Natural horizontal swipe",
   "settings.gestures.invert_vertical": "Invert reveal scroll direction",
   "settings.gestures.haptic_enabled": "Trackpad haptic feedback on swipes",

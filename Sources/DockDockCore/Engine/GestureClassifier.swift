@@ -41,6 +41,7 @@ public enum GestureAction: Sendable, Equatable {
 public struct GestureThresholds: Sendable, Equatable {
     public var verticalThreshold: Double
     public var horizontalThreshold: Double
+    public var backgroundAppPickerHorizontalThreshold: Double
     public var naturalHorizontalSwipe: Bool
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
@@ -50,6 +51,7 @@ public struct GestureThresholds: Sendable, Equatable {
     public init(
         verticalThreshold: Double = 16,
         horizontalThreshold: Double = 34,
+        backgroundAppPickerHorizontalThreshold: Double = 34,
         naturalHorizontalSwipe: Bool = true,
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
@@ -58,6 +60,7 @@ public struct GestureThresholds: Sendable, Equatable {
     ) {
         self.verticalThreshold = verticalThreshold
         self.horizontalThreshold = horizontalThreshold
+        self.backgroundAppPickerHorizontalThreshold = backgroundAppPickerHorizontalThreshold
         self.naturalHorizontalSwipe = naturalHorizontalSwipe
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
@@ -158,7 +161,7 @@ public final class GestureClassifier {
             if thresholds.backgroundAppPickerActive {
                 if absX > absY * 1.15 {
                     accumulatedHorizontal -= horizontalStepSignal
-                    let threshold = max(1, thresholds.horizontalThreshold)
+                    let threshold = max(1, thresholds.backgroundAppPickerHorizontalThreshold)
                     if abs(accumulatedHorizontal) >= threshold {
                         let direction = accumulatedHorizontal > 0 ? 1.0 : -1.0
                         accumulatedHorizontal -= direction * threshold

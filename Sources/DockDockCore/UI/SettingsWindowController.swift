@@ -187,6 +187,16 @@ struct SettingsRootView: View {
                     }
                 }
 
+                LabeledContent(localizer.tr("settings.gestures.background_app_picker_horizontal_threshold")) {
+                    HStack(spacing: 10) {
+                        Slider(value: $store.settings.backgroundAppPickerHorizontalThreshold, in: 12...140, step: 2)
+                            .disabled(!store.settings.scrollDownToShowDesktop || !store.settings.scrollDownToSelectBackgroundApp)
+                        Text(localizer.tr("settings.gestures.unit_points", Int(store.settings.backgroundAppPickerHorizontalThreshold)))
+                            .monospacedDigit()
+                            .frame(width: 54, alignment: .trailing)
+                    }
+                }
+
                 Toggle(localizer.tr("settings.gestures.natural_horizontal"), isOn: $store.settings.naturalHorizontalSwipe)
                 Toggle(localizer.tr("settings.gestures.invert_vertical"), isOn: $store.settings.invertVerticalReveal)
 

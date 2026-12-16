@@ -25,6 +25,7 @@ public final class DockController: DockContentViewDelegate {
 
     private struct DesktopRestoreSnapshot {
         let hiddenAppPIDs: [pid_t]
+        let lastHiddenAppPID: pid_t?
         let previousFrontmostPID: pid_t?
         let minimizedFinderWindows: [AXUIElement]
         let minimizedSystemSettingsWindows: [AXUIElement]
@@ -94,6 +95,7 @@ public final class DockController: DockContentViewDelegate {
             return GestureThresholds(
                 verticalThreshold: s.verticalScrollThreshold,
                 horizontalThreshold: s.horizontalScrollThreshold,
+                backgroundAppPickerHorizontalThreshold: s.backgroundAppPickerHorizontalThreshold,
                 naturalHorizontalSwipe: s.naturalHorizontalSwipe,
                 invertVerticalReveal: s.invertVerticalReveal,
                 scrollDownToShowDesktop: s.scrollDownToShowDesktop,
@@ -108,39 +110,33 @@ public final class DockController: DockContentViewDelegate {
 
         gestureEngine.onReveal = { [weak self] screen in
             guard let self else { return }
-            self.triggerGestureHaptic()
             self.showDock(on: screen)
         }
-        gestureEngine.onHide = { [weak self] fromGesture in
+        gestureEngine.onHide = { [weak self] _ in
             guard let self else { return }
-            if fromGesture {
-                self.triggerGestureHaptic()
-            }
             self.hideDock()
+        }
+        gestureEngine.onGestureRecognized = { [weak self] _ in
+            self?.triggerGestureHaptic()
         }
         gestureEngine.onShowDesktop = { [weak self] in
             guard let self else { return }
-            self.triggerGestureHaptic()
             self.showDesktopByHidingApps()
         }
         gestureEngine.onFillActiveWindow = { [weak self] in
             guard let self else { return }
-            self.triggerGestureHaptic()
             self.fillActiveWindow()
         }
         gestureEngine.onSwitchDrawer = { [weak self] delta in
             guard let self else { return }
-            self.triggerGestureHaptic()
             self.switchDrawer(by: delta)
         }
         gestureEngine.onSelectBackgroundApp = { [weak self] delta in
             guard let self else { return }
-            guard self.selectBackgroundApp(by: delta) else { return }
-            self.triggerGestureHaptic()
+            self.selectBackgroundApp(by: delta)
         }
         gestureEngine.onConfirmBackgroundApp = { [weak self] in
             guard let self else { return }
-            self.triggerGestureHaptic()
             self.confirmSelectedBackgroundApp()
         }
         gestureEngine.onCancelBackgroundApp = { [weak self] in
@@ -333,6 +329,14 @@ public final class DockController: DockContentViewDelegate {
             } else {
                 frontPID = previousSnapshot?.previousFrontmostPID ?? runningApps.lastExternalFrontmostApp?.processIdentifier
             }
+            let lastHiddenPID: pid_t?
+            if let front = NSWorkspace.shared.frontmostApplication,
+               front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                lastHiddenPID = front.processIdentifier
+            } else {
+                lastHiddenPID = runningApps.lastExternalFrontmostApp?.processIdentifier
+                    ?? previousSnapshot?.lastHiddenAppPID
+            }
 
             // Ensure Finder is briefly unhidden so macOS allows hiding the last visible third-party app.
             if let finder, finder.isHidden {
@@ -363,6 +367,7 @@ public final class DockController: DockContentViewDelegate {
             if !allHiddenPIDs.isEmpty || !savedFinderWindows.isEmpty || !minimizedSystemSettingsWindows.isEmpty || finderWasHiddenByDockDock {
                 desktopRestoreSnapshot = DesktopRestoreSnapshot(
                     hiddenAppPIDs: allHiddenPIDs,
+                    lastHiddenAppPID: lastHiddenPID ?? previousSnapshot?.lastHiddenAppPID,
                     previousFrontmostPID: frontPID,
                     minimizedFinderWindows: savedFinderWindows,
                     minimizedSystemSettingsWindows: minimizedSystemSettingsWindows,
@@ -402,7 +407,12 @@ public final class DockController: DockContentViewDelegate {
                 ) == .orderedAscending
             }
         guard !backgroundApps.isEmpty else { return }
-        selectedBackgroundAppIndex = 0
+        if let lastHiddenPID = snapshot?.lastHiddenAppPID,
+           let lastHiddenIndex = backgroundApps.firstIndex(where: { $0.processIdentifier == lastHiddenPID }) {
+            selectedBackgroundAppIndex = lastHiddenIndex
+        } else {
+            selectedBackgroundAppIndex = 0
+        }
         if backgroundAppPicker == nil {
             backgroundAppPicker = BackgroundAppPickerPanel(localizer: localizer)
         }

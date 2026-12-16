@@ -101,6 +101,7 @@
   "settings.gestures.hide_delay": "Délai avant masquage",
   "settings.gestures.vertical_threshold": "Distance de scroll pour afficher",
   "settings.gestures.horizontal_threshold": "Distance de balayage entre tiroirs",
+  "settings.gestures.background_app_picker_horizontal_threshold": "Distance du swipe pour sélectionner une app",
   "settings.gestures.natural_horizontal": "Balayage horizontal naturel",
   "settings.gestures.invert_vertical": "Inverser le sens du scroll d'ouverture",
   "settings.gestures.haptic_enabled": "Retour haptique trackpad lors des swipes",

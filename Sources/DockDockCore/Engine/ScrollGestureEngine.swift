@@ -12,6 +12,7 @@ public final class ScrollGestureEngine {
 
     public var onReveal: ((NSScreen) -> Void)?
     public var onHide: ((_ fromGesture: Bool) -> Void)?
+    public var onGestureRecognized: ((GestureAction) -> Void)?
     public var onShowDesktop: (() -> Void)?
     public var onFillActiveWindow: (() -> Void)?
     public var onSwitchDrawer: ((Int) -> Void)?
@@ -66,13 +67,13 @@ public final class ScrollGestureEngine {
                 }
                 return nil
             case 123: // Left arrow
-                if pickerActive { self.onSelectBackgroundApp?(-1) } else { self.onSwitchDrawer?(-1) }
+                self.dispatch(pickerActive ? .selectBackgroundApp(delta: -1) : .switchDrawer(delta: -1))
                 return nil
             case 124: // Right arrow
-                if pickerActive { self.onSelectBackgroundApp?(1) } else { self.onSwitchDrawer?(1) }
+                self.dispatch(pickerActive ? .selectBackgroundApp(delta: 1) : .switchDrawer(delta: 1))
                 return nil
             case 126 where pickerActive: // Up arrow
-                self.onConfirmBackgroundApp?()
+                self.dispatch(.confirmBackgroundApp)
                 return nil
             default:
                 return event
@@ -257,9 +258,15 @@ public final class ScrollGestureEngine {
             return isOverCustomDock || (thresholdsProvider().backgroundAppPickerActive && isOverNativeDock)
         }
 
+        dispatch(action, screen: screen)
+        return true
+    }
+
+    private func dispatch(_ action: GestureAction, screen: NSScreen? = nil) {
+        onGestureRecognized?(action)
         switch action {
         case .reveal:
-            onReveal?(screen)
+            if let screen { onReveal?(screen) }
         case .hide:
             onHide?(true)
         case .showDesktop:
@@ -273,7 +280,6 @@ public final class ScrollGestureEngine {
         case .confirmBackgroundApp:
             onConfirmBackgroundApp?()
         }
-        return true
     }
 
     private func isPointerInsideNativeDock(_ point: CGPoint) -> Bool {

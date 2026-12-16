@@ -21,6 +21,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
     public var hideDelay: Double
     public var verticalScrollThreshold: Double
     public var horizontalScrollThreshold: Double
+    public var backgroundAppPickerHorizontalThreshold: Double
     public var naturalHorizontalSwipe: Bool
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
@@ -58,6 +59,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         hideDelay: Double = 0.55,
         verticalScrollThreshold: Double = 16,
         horizontalScrollThreshold: Double = 34,
+        backgroundAppPickerHorizontalThreshold: Double = 34,
         naturalHorizontalSwipe: Bool = true,
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
@@ -83,6 +85,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         self.hideDelay = hideDelay
         self.verticalScrollThreshold = verticalScrollThreshold
         self.horizontalScrollThreshold = horizontalScrollThreshold
+        self.backgroundAppPickerHorizontalThreshold = backgroundAppPickerHorizontalThreshold
         self.naturalHorizontalSwipe = naturalHorizontalSwipe
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
@@ -111,6 +114,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         case hideDelay
         case verticalScrollThreshold
         case horizontalScrollThreshold
+        case backgroundAppPickerHorizontalThreshold
         case naturalHorizontalSwipe
         case invertVerticalReveal
         case scrollDownToShowDesktop
@@ -146,6 +150,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         hideDelay = try c.decodeIfPresent(Double.self, forKey: .hideDelay) ?? defaults.hideDelay
         verticalScrollThreshold = try c.decodeIfPresent(Double.self, forKey: .verticalScrollThreshold) ?? defaults.verticalScrollThreshold
         horizontalScrollThreshold = try c.decodeIfPresent(Double.self, forKey: .horizontalScrollThreshold) ?? defaults.horizontalScrollThreshold
+        backgroundAppPickerHorizontalThreshold = try c.decodeIfPresent(Double.self, forKey: .backgroundAppPickerHorizontalThreshold) ?? defaults.backgroundAppPickerHorizontalThreshold
         naturalHorizontalSwipe = try c.decodeIfPresent(Bool.self, forKey: .naturalHorizontalSwipe) ?? defaults.naturalHorizontalSwipe
         invertVerticalReveal = try c.decodeIfPresent(Bool.self, forKey: .invertVerticalReveal) ?? defaults.invertVerticalReveal
         scrollDownToShowDesktop = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToShowDesktop) ?? defaults.scrollDownToShowDesktop
@@ -174,6 +179,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         try c.encode(hideDelay, forKey: .hideDelay)
         try c.encode(verticalScrollThreshold, forKey: .verticalScrollThreshold)
         try c.encode(horizontalScrollThreshold, forKey: .horizontalScrollThreshold)
+        try c.encode(backgroundAppPickerHorizontalThreshold, forKey: .backgroundAppPickerHorizontalThreshold)
         try c.encode(naturalHorizontalSwipe, forKey: .naturalHorizontalSwipe)
         try c.encode(invertVerticalReveal, forKey: .invertVerticalReveal)
         try c.encode(scrollDownToShowDesktop, forKey: .scrollDownToShowDesktop)
@@ -198,6 +204,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         hideDelay = min(max(hideDelay, 0.15), 2.50)
         verticalScrollThreshold = min(max(verticalScrollThreshold, 6), 60)
         horizontalScrollThreshold = min(max(horizontalScrollThreshold, 12), 100)
+        backgroundAppPickerHorizontalThreshold = min(max(backgroundAppPickerHorizontalThreshold, 12), 140)
         gapAboveNativeDock = min(max(gapAboveNativeDock, 2), 32)
     }
 }
