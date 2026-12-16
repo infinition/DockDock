@@ -101,4 +101,36 @@ final class DockStoreTests: XCTestCase {
         store.stopCloudWatcher()
         secondMac.stopCloudWatcher()
     }
+
+    func testSettingsMigrationAndClamping() throws {
+        // Legacy JSON with magnificationEnabled only (no hoverEffect / glassClarity / hapticIntensity).
+        let legacyJSON = """
+        {
+          "iconSize": 50,
+          "magnificationEnabled": false,
+          "magnificationScale": 1.4,
+          "autoHideOnMouseLeave": true,
+          "hideDelay": 0.5,
+          "verticalScrollThreshold": 16,
+          "horizontalScrollThreshold": 34,
+          "naturalHorizontalSwipe": true,
+          "invertVerticalReveal": false,
+          "showDrawerBar": false,
+          "showRunningIndicators": true,
+          "gapAboveNativeDock": 10,
+          "language": "en",
+          "launchAtLogin": false
+        }
+        """.data(using: .utf8)!
+
+        var decoded = try JSONDecoder().decode(DockSettings.self, from: legacyJSON)
+        XCTAssertEqual(decoded.hoverEffect, .none)
+        XCTAssertEqual(decoded.glassClarity, 0.92, accuracy: 0.001)
+        XCTAssertTrue(decoded.hapticFeedbackEnabled)
+        XCTAssertEqual(decoded.hapticIntensity, .medium)
+
+        decoded.glassClarity = 1.8
+        decoded.clamp()
+        XCTAssertEqual(decoded.glassClarity, 1.0, accuracy: 0.001)
+    }
 }

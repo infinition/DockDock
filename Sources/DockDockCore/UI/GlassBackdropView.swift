@@ -3,9 +3,9 @@ import Foundation
 import QuartzCore
 
 /// Renders a macOS-authentic glass surface:
-/// - On macOS 26+, uses the native AppKit `NSGlassEffectView` (Liquid Glass) dynamically so the project
-///   still compiles cleanly on macOS 14/15 toolchains.
-/// - On macOS 14/15, falls back to a layered `NSVisualEffectView` with top specular sheen and dual hairline rim.
+/// - On macOS 26+, uses Apple's native `NSGlassEffectView` directly (Clear Liquid Glass by default,
+///   with smooth clarity control and macOS 27 interactive glass support) with zero muddy overlays.
+/// - On macOS 14/15, falls back to a layered `NSVisualEffectView` with specular sheen and dual hairline rim.
 @MainActor
 public final class GlassBackdropView: NSView {
     private var nativeGlassView: NSView?
@@ -22,15 +22,27 @@ public final class GlassBackdropView: NSView {
         }
     }
 
+    /// Glass clarity from 0.0 (frosted/tinted) to 1.0 (pure ultra-clear Apple Liquid Glass).
+    public var glassClarity: CGFloat = 0.90 {
+        didSet {
+            let clamped = min(max(glassClarity, 0.0), 1.0)
+            if clamped != glassClarity {
+                glassClarity = clamped
+                return
+            }
+            updateGeometryAndAppearance()
+        }
+    }
+
     public var isNativeLiquidGlassActive: Bool {
         nativeGlassView != nil
     }
 
-    public init(cornerRadius: CGFloat = 20) {
+    public init(cornerRadius: CGFloat = 20, glassClarity: CGFloat = 0.90) {
         self.cornerRadius = cornerRadius
+        self.glassClarity = min(max(glassClarity, 0.0), 1.0)
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.masksToBounds = true
         setupBackdrop()
         updateGeometryAndAppearance()
     }
@@ -41,20 +53,22 @@ public final class GlassBackdropView: NSView {
 
     private func setupBackdrop() {
         if let glassClass = NSClassFromString("NSGlassEffectView") as? NSView.Type {
+            // Do NOT mask bounds so NSGlassEffectView's native optical rim and elevation halo render intact.
+            layer?.masksToBounds = false
             let glass = glassClass.init(frame: bounds)
             glass.autoresizingMask = [.width, .height]
             glass.setValue(Double(cornerRadius), forKey: "cornerRadius")
-            glass.setValue(0, forKey: "style") // .regular glass style matching macOS Dock
+            glass.setValue(1, forKey: "style") // NSGlassEffectViewStyleClear
+            if glass.responds(to: NSSelectorFromString("setEffectIsInteractive:")) {
+                glass.setValue(true, forKey: "effectIsInteractive")
+            }
             addSubview(glass)
             nativeGlassView = glass
-
-            // Subtle specular top-edge sheen + hairline rim to match the native Dock glass contour.
-            wantsLayer = true
-            setupSpecularOverlays(lightweightForNativeGlass: true)
             return
         }
 
         // macOS 14 / 15 fallback: multi-layer frosted glass matching Sonoma/Sequoia Dock.
+        layer?.masksToBounds = true
         let vfx = NSVisualEffectView(frame: bounds)
         vfx.autoresizingMask = [.width, .height]
         vfx.material = .hudWindow
@@ -64,31 +78,27 @@ public final class GlassBackdropView: NSView {
         addSubview(vfx)
         fallbackVisualEffect = vfx
 
-        setupSpecularOverlays(lightweightForNativeGlass: false)
+        setupFallbackOverlays()
     }
 
-    private func setupSpecularOverlays(lightweightForNativeGlass: Bool) {
-        // Subtle adaptive glass tint layer
+    private func setupFallbackOverlays() {
         tintLayer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(tintLayer)
 
-        // Top specular glass reflection highlight
         specularTopLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
         specularTopLayer.endPoint = CGPoint(x: 0.5, y: 0.45)
         specularTopLayer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(specularTopLayer)
 
-        // Refractive inner border gradient (brighter on top rim, soft on sides, gentle bounce on bottom)
         innerRimLayer.startPoint = CGPoint(x: 0.5, y: 1.0)
         innerRimLayer.endPoint = CGPoint(x: 0.5, y: 0.0)
         innerRimLayer.mask = innerRimMask
         innerRimLayer.actions = ["bounds": NSNull(), "position": NSNull()]
         innerRimMask.fillColor = NSColor.clear.cgColor
         innerRimMask.strokeColor = NSColor.white.cgColor
-        innerRimMask.lineWidth = lightweightForNativeGlass ? 1.0 : 1.25
+        innerRimMask.lineWidth = 1.25
         layer?.addSublayer(innerRimLayer)
 
-        // Subtle outer dark edge separation hairline
         outerHairlineLayer.borderWidth = 0.5
         outerHairlineLayer.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
         layer?.addSublayer(outerHairlineLayer)
@@ -111,64 +121,74 @@ public final class GlassBackdropView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
 
-        layer?.cornerRadius = clampedRadius
-
         if let glass = nativeGlassView {
             glass.frame = bounds
             glass.setValue(Double(clampedRadius), forKey: "cornerRadius")
-            // Keep tint subtle/clear so the native Liquid Glass matches the macOS Dock directly.
-            let tint = isDark
-                ? NSColor.white.withAlphaComponent(0.04)
-                : NSColor.white.withAlphaComponent(0.14)
-            glass.setValue(tint, forKey: "tintColor")
 
-            tintLayer.isHidden = true
-            specularTopLayer.frame = bounds
-            specularTopLayer.cornerRadius = clampedRadius
-            specularTopLayer.colors = [
-                NSColor.white.withAlphaComponent(isDark ? 0.14 : 0.28).cgColor,
-                NSColor.white.withAlphaComponent(0.0).cgColor
-            ]
-            innerRimLayer.frame = bounds
-            innerRimLayer.colors = [
-                NSColor.white.withAlphaComponent(isDark ? 0.34 : 0.60).cgColor,
-                NSColor.white.withAlphaComponent(isDark ? 0.10 : 0.20).cgColor,
-                NSColor.white.withAlphaComponent(isDark ? 0.18 : 0.34).cgColor
-            ]
-            outerHairlineLayer.frame = bounds
-            outerHairlineLayer.cornerRadius = clampedRadius
-            outerHairlineLayer.borderColor = NSColor.black.withAlphaComponent(isDark ? 0.24 : 0.12).cgColor
-        } else {
-            fallbackVisualEffect?.frame = bounds
-            fallbackVisualEffect?.material = isDark ? .hudWindow : .popover
-            fallbackVisualEffect?.layer?.cornerRadius = clampedRadius
+            // Clarity >= 0.45 uses Clear Liquid Glass (style = 1, matching macOS Dock optical transparency).
+            // Clarity < 0.45 switches to Regular frosted Liquid Glass (style = 0) with progressive tint.
+            if glassClarity >= 0.45 {
+                glass.setValue(1, forKey: "style") // NSGlassEffectViewStyleClear
+                // At 0.90..1.00 clarity, keep tintColor nil for 100% pure Apple Clear Liquid Glass.
+                let normalizedTint = max(0.0, (0.90 - glassClarity) / 0.45)
+                if normalizedTint <= 0.01 {
+                    glass.setValue(nil, forKey: "tintColor")
+                } else {
+                    let tintAlpha = normalizedTint * (isDark ? 0.20 : 0.28)
+                    let tint = isDark
+                        ? NSColor(white: 0.14, alpha: tintAlpha)
+                        : NSColor(white: 0.96, alpha: tintAlpha)
+                    glass.setValue(tint, forKey: "tintColor")
+                }
+            } else {
+                glass.setValue(0, forKey: "style") // NSGlassEffectViewStyleRegular
+                let normalizedFrost = max(0.0, (0.45 - glassClarity) / 0.45)
+                let tintAlpha = normalizedFrost * (isDark ? 0.34 : 0.42)
+                if tintAlpha <= 0.01 {
+                    glass.setValue(nil, forKey: "tintColor")
+                } else {
+                    let tint = isDark
+                        ? NSColor(white: 0.10, alpha: tintAlpha)
+                        : NSColor(white: 0.97, alpha: tintAlpha)
+                    glass.setValue(tint, forKey: "tintColor")
+                }
+            }
 
-            tintLayer.isHidden = false
-            tintLayer.frame = bounds
-            tintLayer.cornerRadius = clampedRadius
-            tintLayer.backgroundColor = isDark
-                ? NSColor(white: 0.16, alpha: 0.24).cgColor
-                : NSColor(white: 0.96, alpha: 0.32).cgColor
-
-            specularTopLayer.frame = bounds
-            specularTopLayer.cornerRadius = clampedRadius
-            specularTopLayer.colors = [
-                NSColor.white.withAlphaComponent(isDark ? 0.22 : 0.42).cgColor,
-                NSColor.white.withAlphaComponent(isDark ? 0.03 : 0.06).cgColor,
-                NSColor.white.withAlphaComponent(0.0).cgColor
-            ]
-
-            innerRimLayer.frame = bounds
-            innerRimLayer.colors = [
-                NSColor.white.withAlphaComponent(isDark ? 0.44 : 0.72).cgColor,
-                NSColor.white.withAlphaComponent(isDark ? 0.16 : 0.28).cgColor,
-                NSColor.white.withAlphaComponent(isDark ? 0.24 : 0.42).cgColor
-            ]
-
-            outerHairlineLayer.frame = bounds
-            outerHairlineLayer.cornerRadius = clampedRadius
-            outerHairlineLayer.borderColor = NSColor.black.withAlphaComponent(isDark ? 0.32 : 0.15).cgColor
+            CATransaction.commit()
+            return
         }
+
+        // macOS 14/15 fallback rendering scaled by glassClarity.
+        layer?.cornerRadius = clampedRadius
+        fallbackVisualEffect?.frame = bounds
+        fallbackVisualEffect?.material = isDark ? .hudWindow : .popover
+        fallbackVisualEffect?.layer?.cornerRadius = clampedRadius
+
+        let frostFactor = 1.0 - glassClarity
+        tintLayer.frame = bounds
+        tintLayer.cornerRadius = clampedRadius
+        tintLayer.backgroundColor = isDark
+            ? NSColor(white: 0.12, alpha: 0.06 + frostFactor * 0.34).cgColor
+            : NSColor(white: 0.97, alpha: 0.10 + frostFactor * 0.42).cgColor
+
+        specularTopLayer.frame = bounds
+        specularTopLayer.cornerRadius = clampedRadius
+        specularTopLayer.colors = [
+            NSColor.white.withAlphaComponent(isDark ? 0.24 : 0.45).cgColor,
+            NSColor.white.withAlphaComponent(isDark ? 0.03 : 0.06).cgColor,
+            NSColor.white.withAlphaComponent(0.0).cgColor
+        ]
+
+        innerRimLayer.frame = bounds
+        innerRimLayer.colors = [
+            NSColor.white.withAlphaComponent(isDark ? 0.48 : 0.76).cgColor,
+            NSColor.white.withAlphaComponent(isDark ? 0.18 : 0.30).cgColor,
+            NSColor.white.withAlphaComponent(isDark ? 0.26 : 0.44).cgColor
+        ]
+
+        outerHairlineLayer.frame = bounds
+        outerHairlineLayer.cornerRadius = clampedRadius
+        outerHairlineLayer.borderColor = NSColor.black.withAlphaComponent(isDark ? 0.30 : 0.14).cgColor
 
         let insetBounds = bounds.insetBy(dx: 0.75, dy: 0.75)
         if insetBounds.width > 0 && insetBounds.height > 0 {

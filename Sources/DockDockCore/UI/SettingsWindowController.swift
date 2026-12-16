@@ -107,17 +107,33 @@ struct SettingsRootView: View {
                 }
             }
 
-            Toggle(localizer.tr("settings.appearance.magnification"), isOn: $store.settings.magnificationEnabled)
+            Picker(localizer.tr("settings.appearance.hover_effect"), selection: $store.settings.hoverEffect) {
+                Text(localizer.tr("settings.appearance.hover_effect_wave")).tag(DockHoverEffect.dockWave)
+                Text(localizer.tr("settings.appearance.hover_effect_fixed")).tag(DockHoverEffect.fixedZoom)
+                Text(localizer.tr("settings.appearance.hover_effect_none")).tag(DockHoverEffect.none)
+            }
 
             LabeledContent(localizer.tr("settings.appearance.magnification_scale")) {
                 HStack(spacing: 10) {
                     Slider(value: $store.settings.magnificationScale, in: 1.10...1.85, step: 0.05)
-                        .disabled(!store.settings.magnificationEnabled)
+                        .disabled(store.settings.hoverEffect == .none)
                     Text(localizer.tr("settings.appearance.unit_scale", store.settings.magnificationScale))
                         .monospacedDigit()
                         .frame(width: 48, alignment: .trailing)
                 }
             }
+
+            LabeledContent(localizer.tr("settings.appearance.glass_clarity")) {
+                HStack(spacing: 10) {
+                    Slider(value: $store.settings.glassClarity, in: 0.0...1.0, step: 0.02)
+                    Text(localizer.tr("settings.appearance.unit_percent", Int(round(store.settings.glassClarity * 100))))
+                        .monospacedDigit()
+                        .frame(width: 48, alignment: .trailing)
+                }
+            }
+            Text(localizer.tr("settings.appearance.glass_clarity_hint"))
+                .font(.caption)
+                .foregroundStyle(.secondary)
 
             LabeledContent(localizer.tr("settings.appearance.gap_above_dock")) {
                 HStack(spacing: 10) {
@@ -173,6 +189,21 @@ struct SettingsRootView: View {
 
                 Toggle(localizer.tr("settings.gestures.natural_horizontal"), isOn: $store.settings.naturalHorizontalSwipe)
                 Toggle(localizer.tr("settings.gestures.invert_vertical"), isOn: $store.settings.invertVerticalReveal)
+
+                Divider()
+
+                Toggle(localizer.tr("settings.gestures.haptic_enabled"), isOn: $store.settings.hapticFeedbackEnabled)
+                Picker(localizer.tr("settings.gestures.haptic_intensity"), selection: $store.settings.hapticIntensity) {
+                    Text(localizer.tr("settings.gestures.haptic_light")).tag(HapticIntensity.light)
+                    Text(localizer.tr("settings.gestures.haptic_medium")).tag(HapticIntensity.medium)
+                    Text(localizer.tr("settings.gestures.haptic_strong")).tag(HapticIntensity.strong)
+                }
+                .disabled(!store.settings.hapticFeedbackEnabled)
+                .onChange(of: store.settings.hapticIntensity) { _, newValue in
+                    if store.settings.hapticFeedbackEnabled {
+                        HapticFeedback.preview(intensity: newValue)
+                    }
+                }
 
                 Divider()
 

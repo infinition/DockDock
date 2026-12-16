@@ -83,6 +83,7 @@ public final class FolderStackViewModel: ObservableObject {
 struct FolderStackContentView: View {
     @ObservedObject var viewModel: FolderStackViewModel
     @ObservedObject var localizer: Localizer
+    let glassClarity: CGFloat
 
     private let columns = [
         GridItem(.adaptive(minimum: 84, maximum: 96), spacing: 10)
@@ -95,7 +96,7 @@ struct FolderStackContentView: View {
             contentArea
         }
         .frame(width: 420, height: 340)
-        .background(GlassBackdropRepresentable(cornerRadius: 18))
+        .background(GlassBackdropRepresentable(cornerRadius: 18, glassClarity: glassClarity))
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -219,13 +220,15 @@ private struct FolderEntryCell: View {
 
 struct GlassBackdropRepresentable: NSViewRepresentable {
     let cornerRadius: CGFloat
+    let glassClarity: CGFloat
 
     func makeNSView(context: Context) -> GlassBackdropView {
-        GlassBackdropView(cornerRadius: cornerRadius)
+        GlassBackdropView(cornerRadius: cornerRadius, glassClarity: glassClarity)
     }
 
     func updateNSView(_ nsView: GlassBackdropView, context: Context) {
         nsView.cornerRadius = cornerRadius
+        nsView.glassClarity = glassClarity
     }
 }
 
@@ -249,6 +252,7 @@ public final class FolderStackPanelController {
         folderURL: URL,
         anchoredAbove anchorRect: CGRect,
         on screen: NSScreen,
+        glassClarity: CGFloat = 0.92,
         localizer: Localizer = .shared,
         onOpenEntry: @escaping (URL) -> Void,
         onOpenInFinder: @escaping (URL) -> Void
@@ -265,7 +269,7 @@ public final class FolderStackPanelController {
             onOpenInFinder(url)
         }
 
-        let contentView = FolderStackContentView(viewModel: vm, localizer: localizer)
+        let contentView = FolderStackContentView(viewModel: vm, localizer: localizer, glassClarity: glassClarity)
         let hosting = NSHostingView(rootView: contentView)
         let size = NSSize(width: 420, height: 340)
 

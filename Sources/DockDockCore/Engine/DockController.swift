@@ -88,19 +88,31 @@ public final class DockController: DockContentViewDelegate {
         }
 
         gestureEngine.onReveal = { [weak self] screen in
-            self?.showDock(on: screen)
+            guard let self else { return }
+            self.triggerGestureHaptic()
+            self.showDock(on: screen)
         }
-        gestureEngine.onHide = { [weak self] in
-            self?.hideDock()
+        gestureEngine.onHide = { [weak self] fromGesture in
+            guard let self else { return }
+            if fromGesture {
+                self.triggerGestureHaptic()
+            }
+            self.hideDock()
         }
         gestureEngine.onShowDesktop = { [weak self] in
-            self?.showDesktopByHidingApps()
+            guard let self else { return }
+            self.triggerGestureHaptic()
+            self.showDesktopByHidingApps()
         }
         gestureEngine.onFillActiveWindow = { [weak self] in
-            self?.fillActiveWindow()
+            guard let self else { return }
+            self.triggerGestureHaptic()
+            self.fillActiveWindow()
         }
         gestureEngine.onSwitchDrawer = { [weak self] delta in
-            self?.switchDrawer(by: delta)
+            guard let self else { return }
+            self.triggerGestureHaptic()
+            self.switchDrawer(by: delta)
         }
 
         menuBar.isDockVisibleProvider = { [weak self] in
@@ -232,6 +244,13 @@ public final class DockController: DockContentViewDelegate {
                 self.panel.orderOut(nil)
             }
         })
+    }
+
+    private func triggerGestureHaptic() {
+        HapticFeedback.trigger(
+            enabled: store.settings.hapticFeedbackEnabled,
+            intensity: store.settings.hapticIntensity
+        )
     }
 
     public func switchDrawer(by delta: Int) {
@@ -452,6 +471,7 @@ public final class DockController: DockContentViewDelegate {
                     folderURL: item.url,
                     anchoredAbove: anchorRectInScreen,
                     on: screen,
+                    glassClarity: CGFloat(store.settings.glassClarity),
                     localizer: localizer,
                     onOpenEntry: { [weak self] url in
                         NSWorkspace.shared.open(url)
@@ -553,6 +573,7 @@ public final class DockController: DockContentViewDelegate {
             folderURL: item.url,
             anchoredAbove: anchorRectInScreen,
             on: screen,
+            glassClarity: CGFloat(store.settings.glassClarity),
             localizer: localizer,
             onOpenEntry: { [weak self] url in
                 NSWorkspace.shared.open(url)

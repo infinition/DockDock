@@ -41,18 +41,18 @@ public final class DockContentView: NSView, NSDraggingSource {
 
     // Visual layers & subviews
     private let shadowContainer = NSView()
-    private let glassPill = GlassBackdropView(cornerRadius: 21)
+    private let glassPill = GlassBackdropView(cornerRadius: 21, glassClarity: 0.92)
     private let itemsHostView = NSView()
     private let insertionIndicator = NSView()
     private let emptyHintLabel = NSTextField(labelWithString: "")
     private let emptyAddButton = NSButton()
 
     // Tooltip pill (native macOS glass label above hovered icon)
-    private let tooltipContainer = GlassBackdropView(cornerRadius: 8)
+    private let tooltipContainer = GlassBackdropView(cornerRadius: 8, glassClarity: 0.85)
     private let tooltipLabel = NSTextField(labelWithString: "")
 
     // Optional drawer bar capsule (hidden by default for pure macOS Dock look)
-    private let drawerBarContainer = GlassBackdropView(cornerRadius: 12)
+    private let drawerBarContainer = GlassBackdropView(cornerRadius: 12, glassClarity: 0.85)
     private let drawerPrevButton = NSButton()
     private let drawerTitleLabel = NSTextField(labelWithString: "")
     private let drawerDotsStack = NSStackView()
@@ -66,6 +66,10 @@ public final class DockContentView: NSView, NSDraggingSource {
     private var dropHighlightAppIndex: Int?
     private var dropInsertionIndex: Int?
     private var currentBaseIconSize: CGFloat = 54
+    private var restingPillWidth: CGFloat = 240
+    private var currentPillWidth: CGFloat = 240
+    private var targetPillWidth: CGFloat = 240
+    private var currentPillHeight: CGFloat = 72
 
     // 120fps critically-damped hover zoom animator (runs ONLY while actively animating; 0% CPU at rest)
     private var zoomTimer: Timer?
@@ -111,13 +115,15 @@ public final class DockContentView: NSView, NSDraggingSource {
     }
 
     private func setupViews() {
-        // Soft macOS Dock ambient drop shadow behind glass pill
+        // Soft ambient drop shadow only for macOS 14/15 fallback; native NSGlassEffectView renders its own shadow.
         shadowContainer.wantsLayer = true
         shadowContainer.layer?.masksToBounds = false
-        shadowContainer.layer?.shadowColor = NSColor.black.cgColor
-        shadowContainer.layer?.shadowOpacity = 0.28
-        shadowContainer.layer?.shadowRadius = 20
-        shadowContainer.layer?.shadowOffset = CGSize(width: 0, height: -6)
+        if !glassPill.isNativeLiquidGlassActive {
+            shadowContainer.layer?.shadowColor = NSColor.black.cgColor
+            shadowContainer.layer?.shadowOpacity = 0.28
+            shadowContainer.layer?.shadowRadius = 20
+            shadowContainer.layer?.shadowOffset = CGSize(width: 0, height: -6)
+        }
         addSubview(shadowContainer)
 
         shadowContainer.addSubview(glassPill)
@@ -213,7 +219,15 @@ public final class DockContentView: NSView, NSDraggingSource {
             restingIconsWidth = CGFloat(itemCount) * base + CGFloat(max(0, itemCount - 1)) * iconSpacing
         }
 
-        let sideEdgeOverflow = store.settings.magnificationEnabled ? ceil(base * (maxScale - 1.0)) + 24 : 24
+        let sideEdgeOverflow: CGFloat
+        switch store.settings.hoverEffect {
+        case .dockWave:
+            sideEdgeOverflow = ceil(base * (maxScale - 1.0) * 2.2) + 36
+        case .fixedZoom:
+            sideEdgeOverflow = ceil(base * (maxScale - 1.0)) + 24
+        case .none:
+            sideEdgeOverflow = 24
+        }
         let desiredWidth = max(280, restingIconsWidth + pillHorizontalPadding * 2 + sideEdgeOverflow * 2)
         let clampedWidth = min(maxWidth, desiredWidth)
 
@@ -370,23 +384,18 @@ public final class DockContentView: NSView, NSDraggingSource {
         let contentWidth = isEmpty ? 228 : restingLayout.totalContentWidth
         let pillWidth = min(bounds.width - 16, max(120, contentWidth + pillHorizontalPadding * 2))
         let pillHeight = effectiveBaseSize + pillVerticalPadding * 2
-        let pillFrame = CGRect(
-            x: round(centerX - pillWidth / 2),
-            y: pillBottomInset,
-            width: round(pillWidth),
-            height: round(pillHeight)
-        )
+        restingPillWidth = pillWidth
+        currentPillWidth = pillWidth
+        targetPillWidth = pillWidth
+        currentPillHeight = pillHeight
 
-        let cornerRadius = min(23, round(pillHeight * 0.30))
-        shadowContainer.frame = pillFrame
-        glassPill.frame = shadowContainer.bounds
-        glassPill.cornerRadius = cornerRadius
-        shadowContainer.layer?.shadowPath = CGPath(
-            roundedRect: shadowContainer.bounds,
-            cornerWidth: cornerRadius,
-            cornerHeight: cornerRadius,
-            transform: nil
-        )
+        let clarity = CGFloat(store.settings.glassClarity)
+        glassPill.glassClarity = clarity
+        tooltipContainer.glassClarity = min(clarity, 0.88)
+        drawerBarContainer.glassClarity = min(clarity, 0.88)
+
+        applyPillWidth(pillWidth)
+        let pillFrame = shadowContainer.frame
 
         itemsHostView.frame = bounds
 
@@ -428,27 +437,88 @@ public final class DockContentView: NSView, NSDraggingSource {
         updateTooltipPosition()
     }
 
-    // MARK: - 120fps Smooth Hover Magnification (GPU Layer Transform, Fixed Pill)
+    private func applyPillWidth(_ width: CGFloat) {
+        let clampedW = min(bounds.width - 16, max(120, width))
+        let pillFrame = CGRect(
+            x: round(bounds.midX - clampedW / 2),
+            y: pillBottomInset,
+            width: round(clampedW),
+            height: round(currentPillHeight)
+        )
+        let cornerRadius = min(23, round(currentPillHeight * 0.30))
+        shadowContainer.frame = pillFrame
+        glassPill.frame = shadowContainer.bounds
+        glassPill.cornerRadius = cornerRadius
+        if !glassPill.isNativeLiquidGlassActive {
+            shadowContainer.layer?.shadowPath = CGPath(
+                roundedRect: shadowContainer.bounds,
+                cornerWidth: cornerRadius,
+                cornerHeight: cornerRadius,
+                transform: nil
+            )
+        }
+    }
+
+    // MARK: - 120fps Smooth Hover Magnification (Fixed Zoom or macOS Dock Wave)
 
     private func updateZoomTargets() {
-        let magEnabled = store.settings.magnificationEnabled
+        let effect = store.settings.hoverEffect
         let maxScale = CGFloat(store.settings.magnificationScale)
 
-        for (idx, tile) in itemViews.enumerated() where idx < restingLayout.items.count {
-            let slot = restingLayout.items[idx]
-            let targetScale: CGFloat
-            if let hx = hoverX, magEnabled {
-                targetScale = MagnificationMath.scale(
-                    distance: hx - slot.centerX,
-                    baseSize: currentBaseIconSize,
-                    maxScale: maxScale,
-                    enabled: true
-                )
-            } else {
-                targetScale = 1.0
+        switch effect {
+        case .none:
+            targetPillWidth = restingPillWidth
+            for (idx, tile) in itemViews.enumerated() {
+                tile.targetScale = 1.0
+                tile.targetOffsetX = 0
+                tile.setDropHighlighted(dropHighlightAppIndex == idx)
             }
-            tile.targetScale = targetScale
-            tile.setDropHighlighted(dropHighlightAppIndex == idx)
+
+        case .fixedZoom:
+            targetPillWidth = restingPillWidth
+            for (idx, tile) in itemViews.enumerated() where idx < restingLayout.items.count {
+                let slot = restingLayout.items[idx]
+                let targetScale: CGFloat
+                if let hx = hoverX {
+                    targetScale = MagnificationMath.scale(
+                        distance: hx - slot.centerX,
+                        baseSize: currentBaseIconSize,
+                        maxScale: maxScale,
+                        enabled: true
+                    )
+                } else {
+                    targetScale = 1.0
+                }
+                tile.targetScale = targetScale
+                tile.targetOffsetX = 0
+                tile.setDropHighlighted(dropHighlightAppIndex == idx)
+            }
+
+        case .dockWave:
+            if let hx = hoverX, !itemViews.isEmpty {
+                let wave = MagnificationMath.computeRowLayout(
+                    itemCount: itemViews.count,
+                    baseSize: currentBaseIconSize,
+                    spacing: iconSpacing,
+                    maxScale: maxScale,
+                    magnificationEnabled: true,
+                    hoverX: hx,
+                    containerCenterX: bounds.midX
+                )
+                targetPillWidth = min(bounds.width - 16, max(restingPillWidth, wave.totalContentWidth + pillHorizontalPadding * 2))
+                for (idx, tile) in itemViews.enumerated() where idx < restingLayout.items.count && idx < wave.items.count {
+                    tile.targetScale = wave.items[idx].scale
+                    tile.targetOffsetX = wave.items[idx].centerX - restingLayout.items[idx].centerX
+                    tile.setDropHighlighted(dropHighlightAppIndex == idx)
+                }
+            } else {
+                targetPillWidth = restingPillWidth
+                for (idx, tile) in itemViews.enumerated() {
+                    tile.targetScale = 1.0
+                    tile.targetOffsetX = 0
+                    tile.setDropHighlighted(dropHighlightAppIndex == idx)
+                }
+            }
         }
 
         ensureZoomAnimatorRunning()
@@ -476,14 +546,24 @@ public final class DockContentView: NSView, NSDraggingSource {
         let dt = min(max(now - lastZoomTickTime, 1.0 / 240.0), 1.0 / 30.0)
         lastZoomTickTime = now
 
-        // Critically-damped exponential smoothing (feels fluid and responsive at 60Hz & 120Hz).
+        // Critically-damped exponential smoothing (fluid at 60Hz and 120Hz ProMotion).
         let smoothing = CGFloat(1.0 - exp(-dt * 22.0))
         var anyActive = false
+
+        let pillDiff = targetPillWidth - currentPillWidth
+        if abs(pillDiff) > 0.25 {
+            currentPillWidth += pillDiff * smoothing
+            applyPillWidth(currentPillWidth)
+            anyActive = true
+        } else if currentPillWidth != targetPillWidth {
+            currentPillWidth = targetPillWidth
+            applyPillWidth(currentPillWidth)
+        }
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for tile in itemViews {
-            if tile.stepScale(smoothing: smoothing) {
+            if tile.stepAnimation(smoothing: smoothing) {
                 anyActive = true
             }
         }
@@ -630,7 +710,8 @@ public final class DockContentView: NSView, NSDraggingSource {
         let scaledHeight = currentBaseIconSize * tile.currentScale + tile.currentLiftY
         let iconTopY = pillFrame.minY + pillVerticalPadding + scaledHeight
         let tipY = max(pillFrame.maxY + 8, iconTopY + 8)
-        let clampedX = min(max(8, slot.centerX - tipW / 2), bounds.width - tipW - 8)
+        let visualCenterX = slot.centerX + tile.currentOffsetX
+        let clampedX = min(max(8, visualCenterX - tipW / 2), bounds.width - tipW - 8)
 
         tooltipContainer.frame = CGRect(x: round(clampedX), y: round(tipY), width: round(tipW), height: round(tipH))
         tooltipContainer.cornerRadius = 8
@@ -673,7 +754,8 @@ public final class DockContentView: NSView, NSDraggingSource {
 
     private func hitTestItemIndex(at point: CGPoint) -> Int? {
         for (idx, tile) in itemViews.enumerated() {
-            if tile.frame.insetBy(dx: -4, dy: -12).contains(point) {
+            let shifted = tile.frame.offsetBy(dx: tile.currentOffsetX, dy: 0).insetBy(dx: -4, dy: -12)
+            if shifted.contains(point) {
                 return idx
             }
         }
@@ -1158,7 +1240,9 @@ private final class DockItemTileView: NSView {
     let item: DockItem
 
     var targetScale: CGFloat = 1.0
+    var targetOffsetX: CGFloat = 0.0
     private(set) var currentScale: CGFloat = 1.0
+    private(set) var currentOffsetX: CGFloat = 0.0
     private(set) var currentLiftY: CGFloat = 0.0
 
     private let iconLayer = CALayer()
@@ -1223,30 +1307,41 @@ private final class DockItemTileView: NSView {
         )
     }
 
-    /// Advances smooth damped hover magnification by one display tick.
-    /// Returns true while still interpolating toward targetScale.
-    func stepScale(smoothing: CGFloat) -> Bool {
-        let diff = targetScale - currentScale
-        if abs(diff) < 0.0012 {
-            if currentScale != targetScale {
-                currentScale = targetScale
-                applyTransform()
-            }
-            return false
+    /// Advances smooth damped hover magnification and horizontal wave offset by one display tick.
+    /// Returns true while still interpolating toward target values.
+    func stepAnimation(smoothing: CGFloat) -> Bool {
+        let scaleDiff = targetScale - currentScale
+        let offsetDiff = targetOffsetX - currentOffsetX
+        var active = false
+
+        if abs(scaleDiff) > 0.0012 {
+            currentScale += scaleDiff * smoothing
+            active = true
+        } else if currentScale != targetScale {
+            currentScale = targetScale
         }
-        currentScale += diff * smoothing
+
+        if abs(offsetDiff) > 0.15 {
+            currentOffsetX += offsetDiff * smoothing
+            active = true
+        } else if currentOffsetX != targetOffsetX {
+            currentOffsetX = targetOffsetX
+        }
+
         applyTransform()
-        return true
+        return active
     }
 
     private func applyTransform() {
         let zoomProgress = max(0, currentScale - 1.0)
-        currentLiftY = zoomProgress * 14.0
+        currentLiftY = zoomProgress * 12.0
 
         var t = CATransform3DIdentity
-        t = CATransform3DTranslate(t, 0, currentLiftY, 0)
+        t = CATransform3DTranslate(t, currentOffsetX, currentLiftY, 0)
         t = CATransform3DScale(t, currentScale, currentScale, 1.0)
         iconLayer.transform = t
+
+        runningDot.layer?.transform = CATransform3DMakeTranslation(currentOffsetX, 0, 0)
 
         // Elevate hovered icon cleanly above neighbors with deeper shadow.
         layer?.zPosition = zoomProgress * 100.0

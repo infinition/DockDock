@@ -11,7 +11,7 @@ public final class ScrollGestureEngine {
     public var autoHideSettingsProvider: () -> (enabled: Bool, delay: Double) = { (true, 0.55) }
 
     public var onReveal: ((NSScreen) -> Void)?
-    public var onHide: (() -> Void)?
+    public var onHide: ((_ fromGesture: Bool) -> Void)?
     public var onShowDesktop: (() -> Void)?
     public var onFillActiveWindow: (() -> Void)?
     public var onSwitchDrawer: ((Int) -> Void)?
@@ -54,7 +54,7 @@ public final class ScrollGestureEngine {
             }
             switch event.keyCode {
             case 53: // Escape
-                self.onHide?()
+                self.onHide?(false)
                 return nil
             case 123: // Left arrow
                 self.onSwitchDrawer?(-1)
@@ -156,7 +156,7 @@ public final class ScrollGestureEngine {
                     self.cancelAutoHide()
                     return
                 }
-                self.onHide?()
+                self.onHide?(false)
             }
         }
     }
@@ -183,7 +183,7 @@ public final class ScrollGestureEngine {
                 guard let self, self.isDockVisibleProvider() else { return }
                 if self.isInteractionActiveProvider() || NSEvent.pressedMouseButtons != 0 { return }
                 if !self.isPointerInsideSafeZone(NSEvent.mouseLocation) {
-                    self.onHide?()
+                    self.onHide?(false)
                 }
             }
         }
@@ -243,7 +243,7 @@ public final class ScrollGestureEngine {
         case .reveal:
             onReveal?(screen)
         case .hide:
-            onHide?()
+            onHide?(true)
         case .showDesktop:
             onShowDesktop?()
         case .fillActiveWindow:
