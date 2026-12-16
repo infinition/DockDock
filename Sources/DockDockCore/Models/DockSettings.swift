@@ -6,6 +6,11 @@ public enum DockHoverEffect: String, CaseIterable, Codable, Sendable {
     case none
 }
 
+public enum BackgroundAppPickerStyle: String, CaseIterable, Codable, Sendable {
+    case focusedCard
+    case horizontalBar
+}
+
 public struct DockSettings: Codable, Sendable, Equatable {
     public var matchNativeDockSize: Bool
     public var iconSize: Double
@@ -20,6 +25,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
     public var scrollDownToSelectBackgroundApp: Bool
+    public var backgroundAppPickerStyle: BackgroundAppPickerStyle
     public var scrollUpAgainToFillWindow: Bool
     public var scrollUpToggleFullscreenWhenFilled: Bool
     public var hapticFeedbackEnabled: Bool
@@ -56,6 +62,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
         scrollDownToSelectBackgroundApp: Bool = true,
+        backgroundAppPickerStyle: BackgroundAppPickerStyle = .focusedCard,
         scrollUpAgainToFillWindow: Bool = true,
         scrollUpToggleFullscreenWhenFilled: Bool = true,
         hapticFeedbackEnabled: Bool = true,
@@ -80,6 +87,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
         self.scrollDownToSelectBackgroundApp = scrollDownToSelectBackgroundApp
+        self.backgroundAppPickerStyle = backgroundAppPickerStyle
         self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
         self.scrollUpToggleFullscreenWhenFilled = scrollUpToggleFullscreenWhenFilled
         self.hapticFeedbackEnabled = hapticFeedbackEnabled
@@ -107,6 +115,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         case invertVerticalReveal
         case scrollDownToShowDesktop
         case scrollDownToSelectBackgroundApp
+        case backgroundAppPickerStyle
         case scrollUpAgainToFillWindow
         case scrollUpToggleFullscreenWhenFilled
         case hapticFeedbackEnabled
@@ -141,6 +150,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         invertVerticalReveal = try c.decodeIfPresent(Bool.self, forKey: .invertVerticalReveal) ?? defaults.invertVerticalReveal
         scrollDownToShowDesktop = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToShowDesktop) ?? defaults.scrollDownToShowDesktop
         scrollDownToSelectBackgroundApp = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToSelectBackgroundApp) ?? defaults.scrollDownToSelectBackgroundApp
+        backgroundAppPickerStyle = try c.decodeIfPresent(BackgroundAppPickerStyle.self, forKey: .backgroundAppPickerStyle) ?? defaults.backgroundAppPickerStyle
         scrollUpAgainToFillWindow = try c.decodeIfPresent(Bool.self, forKey: .scrollUpAgainToFillWindow) ?? defaults.scrollUpAgainToFillWindow
         scrollUpToggleFullscreenWhenFilled = try c.decodeIfPresent(Bool.self, forKey: .scrollUpToggleFullscreenWhenFilled) ?? defaults.scrollUpToggleFullscreenWhenFilled
         hapticFeedbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedbackEnabled) ?? defaults.hapticFeedbackEnabled
@@ -168,6 +178,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         try c.encode(invertVerticalReveal, forKey: .invertVerticalReveal)
         try c.encode(scrollDownToShowDesktop, forKey: .scrollDownToShowDesktop)
         try c.encode(scrollDownToSelectBackgroundApp, forKey: .scrollDownToSelectBackgroundApp)
+        try c.encode(backgroundAppPickerStyle, forKey: .backgroundAppPickerStyle)
         try c.encode(scrollUpAgainToFillWindow, forKey: .scrollUpAgainToFillWindow)
         try c.encode(scrollUpToggleFullscreenWhenFilled, forKey: .scrollUpToggleFullscreenWhenFilled)
         try c.encode(hapticFeedbackEnabled, forKey: .hapticFeedbackEnabled)

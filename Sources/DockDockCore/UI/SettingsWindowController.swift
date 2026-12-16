@@ -218,6 +218,15 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Picker(localizer.tr("settings.gestures.background_app_picker_style"), selection: $store.settings.backgroundAppPickerStyle) {
+                    Text(localizer.tr("settings.gestures.background_app_picker_focused_card"))
+                        .tag(BackgroundAppPickerStyle.focusedCard)
+                    Text(localizer.tr("settings.gestures.background_app_picker_horizontal_bar"))
+                        .tag(BackgroundAppPickerStyle.horizontalBar)
+                }
+                .pickerStyle(.segmented)
+                .disabled(!store.settings.scrollDownToShowDesktop || !store.settings.scrollDownToSelectBackgroundApp)
+
                 Toggle(localizer.tr("settings.gestures.scroll_up_fill_window"), isOn: $store.settings.scrollUpAgainToFillWindow)
                 Text(localizer.tr("settings.gestures.scroll_up_fill_window_hint"))
                     .font(.caption)

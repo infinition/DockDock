@@ -401,8 +401,10 @@ public final class DockController: DockContentViewDelegate {
         let screen = NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
         backgroundAppPicker?.show(
             application: backgroundApps[selectedBackgroundAppIndex],
+            applications: backgroundApps,
             index: selectedBackgroundAppIndex,
             count: backgroundApps.count,
+            style: store.settings.backgroundAppPickerStyle,
             on: screen,
             gap: CGFloat(store.settings.gapAboveNativeDock),
             clarity: CGFloat(store.settings.glassClarity)
@@ -414,8 +416,10 @@ public final class DockController: DockContentViewDelegate {
         selectedBackgroundAppIndex = (selectedBackgroundAppIndex + delta + backgroundApps.count) % backgroundApps.count
         backgroundAppPicker?.update(
             application: backgroundApps[selectedBackgroundAppIndex],
+            applications: backgroundApps,
             index: selectedBackgroundAppIndex,
-            count: backgroundApps.count
+            count: backgroundApps.count,
+            style: store.settings.backgroundAppPickerStyle
         )
     }
 
