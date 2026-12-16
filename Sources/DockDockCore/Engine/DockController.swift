@@ -305,6 +305,14 @@ public final class DockController: DockContentViewDelegate {
         let hasVisibleFinderWindows = WindowFitter.finderHasVisibleNormalWindows()
         let hasAnythingVisible = !visibleNonFinderApps.isEmpty || hasVisibleFinderWindows
 
+        // Once the Desktop is clear, the next downward scroll should open the picker
+        // whenever that option is enabled. Do not require a snapshot: macOS or another
+        // app may already have hidden the running apps before DockDock captured them.
+        if !hasAnythingVisible, store.settings.scrollDownToSelectBackgroundApp {
+            presentBackgroundAppPicker()
+            return
+        }
+
         let decision = WindowFitter.decideDesktopToggleAction(
             hasVisibleAppsOrFinderWindows: hasAnythingVisible,
             hasSavedSnapshot: desktopRestoreSnapshot != nil
@@ -374,12 +382,12 @@ public final class DockController: DockContentViewDelegate {
     }
 
     private func presentBackgroundAppPicker() {
-        guard let snapshot = desktopRestoreSnapshot else { return }
-        let savedPIDs = Set(snapshot.hiddenAppPIDs)
+        let snapshot = desktopRestoreSnapshot
+        let savedPIDs = Set(snapshot?.hiddenAppPIDs ?? [])
         let finderPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.processIdentifier
         let settingsPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier
-        let includeFinder = !snapshot.minimizedFinderWindows.isEmpty || snapshot.finderWasHiddenByDockDock
-        let includeSettings = !snapshot.minimizedSystemSettingsWindows.isEmpty
+        let includeFinder = !(snapshot?.minimizedFinderWindows.isEmpty ?? true) || (snapshot?.finderWasHiddenByDockDock ?? false)
+        let includeSettings = !(snapshot?.minimizedSystemSettingsWindows.isEmpty ?? true)
         backgroundApps = NSWorkspace.shared.runningApplications
             .filter { app in
                 isManagedApplication(app)
