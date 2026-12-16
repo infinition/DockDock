@@ -26,7 +26,7 @@
 
 DockDock adds a hidden, multi-drawer frosted-glass dock directly above your always-visible macOS Dock. Keep your system Dock minimal while storing secondary applications, project folders, and files in swipeable drawers right where your cursor already goes.
 
-- **Scroll up on the macOS Dock**: reveals DockDock smoothly from behind the native Dock.
+- **Scroll up on the macOS Dock**: reveals DockDock smoothly from behind the native Dock. Scrolling up a second time while DockDock is open optionally expands the active window to fill the screen (like `Fn+Ctrl+F`, without entering native Full Screen).
 - **Swipe left or right on DockDock** (2-finger trackpad gesture or `Shift` + mouse wheel): switches between custom drawers with a horizontal slide transition.
 - **Scroll down, move the cursor away, click outside, or press `Esc`**: hides DockDock back behind the native Dock. When DockDock is already hidden, scrolling down on the macOS Dock can optionally hide all open apps to reveal the Desktop.
 - **Native macOS feel**: authentic Liquid Glass (`NSGlassEffectView` on macOS 26+, layered frosted glass on macOS 14/15), fixed-size pill with smooth 120fps hover zoom, automatic icon sizing matched to your macOS Dock, running app dots, launch bounce, and floating tooltips.
@@ -45,6 +45,11 @@ xattr -cr /Applications/DockDock.app
 ```
 
 3. Launch `DockDock.app`. A stacked-dock icon appears in your menu bar. Hover the bottom macOS Dock and scroll up to reveal DockDock.
+4. Optional Accessibility permission: only needed if you use the second scroll-up gesture to fill/maximize the active window. After updating an ad-hoc signed build, if macOS stops honoring the Accessibility toggle, reset it once in Terminal and re-enable it in System Settings:
+
+```bash
+tccutil reset Accessibility com.infinition.DockDock
+```
 
 ### Build from Source
 
@@ -94,7 +99,7 @@ DockDock is an independent open-source project released under the MIT License. I
 
 DockDock ajoute un dock secondaire masqué et multi-tiroirs juste au-dessus du Dock macOS. Vous gardez un Dock principal épuré tout en regroupant vos applications secondaires, dossiers de travail et fichiers dans plusieurs tiroirs accessibles sans quitter le bas de l'écran.
 
-- **Scroll vers le haut sur le Dock macOS** : fait glisser DockDock depuis l'arrière du Dock natif.
+- **Scroll vers le haut sur le Dock macOS** : fait glisser DockDock depuis l'arrière du Dock natif. Scroller une seconde fois vers le haut quand DockDock est ouvert peut agrandir la fenêtre active pour remplir l'écran (comme `Fn+Ctrl+F`, sans passer en plein écran natif).
 - **Swipe gauche ou droite sur DockDock** (2 doigts au trackpad ou `Maj` + molette à la souris) : bascule entre vos tiroirs avec une transition horizontale fluide.
 - **Scroll vers le bas, sortie du curseur, clic extérieur ou `Échap`** : masque DockDock derrière le Dock natif. Quand DockDock est déjà masqué, scroller vers le bas sur le Dock macOS peut aussi masquer toutes les apps ouvertes pour afficher uniquement le Bureau (option activable dans les Réglages).
 - **Rendu natif macOS** : Liquid Glass natif (`NSGlassEffectView` sur macOS 26+, verre dépoli multicouche sur macOS 14/15), barre à taille fixe avec zoom au survol fluide à 120 ips, taille des icônes calée sur votre Dock macOS, points d'activité des apps ouvertes, rebond au lancement et infobulles flottantes.
@@ -113,6 +118,11 @@ xattr -cr /Applications/DockDock.app
 ```
 
 3. Lancez `DockDock.app`. Une icône discrète apparaît dans la barre de menus. Survolez votre Dock macOS en bas de l'écran et scrollez vers le haut pour révéler DockDock.
+4. Permission Accessibilité (optionnelle) : nécessaire uniquement pour le second scroll vers le haut qui agrandit la fenêtre active. Après une mise à jour d'un build signé en ad-hoc, si macOS ne réapplique pas la permission, réinitialisez-la une fois dans le Terminal puis réactivez-la dans Réglages Système :
+
+```bash
+tccutil reset Accessibility com.infinition.DockDock
+```
 
 ### Compiler depuis les sources
 

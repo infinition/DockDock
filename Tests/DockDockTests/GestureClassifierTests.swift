@@ -217,4 +217,70 @@ final class GestureClassifierTests: XCTestCase {
             .showDesktop
         )
     }
+
+    func testScrollUpAgainWhileVisibleFillsActiveWindowWithoutChainingFromReveal() {
+        let classifier = GestureClassifier()
+        let enabled = GestureThresholds(verticalThreshold: 16, horizontalThreshold: 30, scrollUpAgainToFillWindow: true)
+        let disabled = GestureThresholds(verticalThreshold: 16, horizontalThreshold: 30, scrollUpAgainToFillWindow: false)
+
+        // First upward swipe reveals DockDock.
+        let revealSwipe = ScrollSample(
+            deltaX: 0,
+            deltaY: -20,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 6.00
+        )
+        XCTAssertEqual(
+            classifier.process(sample: revealSwipe, thresholds: enabled, isDockVisible: false, isOverNativeDock: true, isOverCustomDock: false),
+            .reveal
+        )
+
+        // Continued upward motion during the SAME swipe must NOT chain into fillActiveWindow.
+        let continuedUp = ScrollSample(
+            deltaX: 0,
+            deltaY: -24,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 6.04
+        )
+        XCTAssertNil(
+            classifier.process(sample: continuedUp, thresholds: enabled, isDockVisible: true, isOverNativeDock: true, isOverCustomDock: true)
+        )
+
+        // End gesture and wait cooldown.
+        let ended = ScrollSample(
+            deltaX: 0,
+            deltaY: 0,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: true,
+            timestamp: 6.08
+        )
+        XCTAssertNil(
+            classifier.process(sample: ended, thresholds: enabled, isDockVisible: true, isOverNativeDock: true, isOverCustomDock: true)
+        )
+
+        let secondUp = ScrollSample(
+            deltaX: 0,
+            deltaY: -22,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 6.60
+        )
+        XCTAssertNil(
+            classifier.process(sample: secondUp, thresholds: disabled, isDockVisible: true, isOverNativeDock: false, isOverCustomDock: true)
+        )
+        XCTAssertEqual(
+            classifier.process(sample: secondUp, thresholds: enabled, isDockVisible: true, isOverNativeDock: false, isOverCustomDock: true),
+            .fillActiveWindow
+        )
+    }
 }

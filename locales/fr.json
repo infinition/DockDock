@@ -98,6 +98,11 @@
   "settings.gestures.invert_vertical": "Inverser le sens du scroll d'ouverture",
   "settings.gestures.scroll_down_show_desktop": "Scroller vers le bas sur le Dock macOS pour afficher le Bureau",
   "settings.gestures.scroll_down_show_desktop_hint": "Quand DockDock est masqué, scroller vers le bas sur le Dock macOS réduit toutes les apps ouvertes pour afficher uniquement le Bureau.",
+  "settings.gestures.scroll_up_fill_window": "Scroller encore vers le haut quand DockDock est ouvert pour agrandir la fenêtre",
+  "settings.gestures.scroll_up_fill_window_hint": "Agrandit la fenêtre active pour remplir l'écran (comme Fn+Ctrl+F, sans plein écran natif). Nécessite la permission Accessibilité.",
+  "settings.gestures.accessibility_granted": "Permission Accessibilité accordée.",
+  "settings.gestures.accessibility_missing": "Permission Accessibilité requise pour redimensionner les fenêtres.",
+  "settings.gestures.open_accessibility": "Ouvrir les réglages Accessibilité",
   "settings.gestures.unit_seconds": "%.2f s",
   "settings.gestures.unit_points": "%d pt",
 

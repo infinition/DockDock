@@ -78,7 +78,8 @@ public final class DockController: DockContentViewDelegate {
                 horizontalThreshold: s.horizontalScrollThreshold,
                 naturalHorizontalSwipe: s.naturalHorizontalSwipe,
                 invertVerticalReveal: s.invertVerticalReveal,
-                scrollDownToShowDesktop: s.scrollDownToShowDesktop
+                scrollDownToShowDesktop: s.scrollDownToShowDesktop,
+                scrollUpAgainToFillWindow: s.scrollUpAgainToFillWindow
             )
         }
         gestureEngine.autoHideSettingsProvider = { [weak self] in
@@ -94,6 +95,9 @@ public final class DockController: DockContentViewDelegate {
         }
         gestureEngine.onShowDesktop = { [weak self] in
             self?.showDesktopByHidingApps()
+        }
+        gestureEngine.onFillActiveWindow = { [weak self] in
+            self?.fillActiveWindow()
         }
         gestureEngine.onSwitchDrawer = { [weak self] delta in
             self?.switchDrawer(by: delta)
@@ -254,6 +258,14 @@ public final class DockController: DockContentViewDelegate {
 
         if let finder {
             finder.hide()
+        }
+    }
+
+    /// Expands the active user window to fill the screen visible frame (like Fn+Ctrl+F), then hides DockDock.
+    public func fillActiveWindow() {
+        let filled = WindowFitter.fillFrontmostWindow(fallbackApp: runningApps.lastExternalFrontmostApp)
+        if filled {
+            hideDock()
         }
     }
 

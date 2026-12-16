@@ -180,6 +180,31 @@ struct SettingsRootView: View {
                 Text(localizer.tr("settings.gestures.scroll_down_show_desktop_hint"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Toggle(localizer.tr("settings.gestures.scroll_up_fill_window"), isOn: $store.settings.scrollUpAgainToFillWindow)
+                Text(localizer.tr("settings.gestures.scroll_up_fill_window_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                if store.settings.scrollUpAgainToFillWindow {
+                    HStack(spacing: 8) {
+                        Image(systemName: WindowFitter.isAccessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .foregroundStyle(WindowFitter.isAccessibilityGranted ? .green : .orange)
+                        Text(localizer.tr(WindowFitter.isAccessibilityGranted
+                            ? "settings.gestures.accessibility_granted"
+                            : "settings.gestures.accessibility_missing"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if !WindowFitter.isAccessibilityGranted {
+                            Button(localizer.tr("settings.gestures.open_accessibility")) {
+                                WindowFitter.requestAccessibilityPrompt()
+                                WindowFitter.openAccessibilitySettings()
+                            }
+                            .controlSize(.small)
+                        }
+                    }
+                }
             }
         }
         .formStyle(.grouped)

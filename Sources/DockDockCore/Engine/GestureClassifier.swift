@@ -32,6 +32,7 @@ public enum GestureAction: Sendable, Equatable {
     case reveal
     case hide
     case showDesktop
+    case fillActiveWindow
     case switchDrawer(delta: Int)
 }
 
@@ -41,19 +42,22 @@ public struct GestureThresholds: Sendable, Equatable {
     public var naturalHorizontalSwipe: Bool
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
+    public var scrollUpAgainToFillWindow: Bool
 
     public init(
         verticalThreshold: Double = 16,
         horizontalThreshold: Double = 34,
         naturalHorizontalSwipe: Bool = true,
         invertVerticalReveal: Bool = false,
-        scrollDownToShowDesktop: Bool = true
+        scrollDownToShowDesktop: Bool = true,
+        scrollUpAgainToFillWindow: Bool = true
     ) {
         self.verticalThreshold = verticalThreshold
         self.horizontalThreshold = horizontalThreshold
         self.naturalHorizontalSwipe = naturalHorizontalSwipe
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
+        self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
     }
 }
 
@@ -194,21 +198,33 @@ public final class GestureClassifier {
             return nil
         }
 
-        // 2. Downward vertical scroll over custom dock or native dock hides DockDock.
+        // 2. Vertical scroll while visible:
+        // - Downward hides DockDock.
+        // - Upward again (when enabled) fills/maximizes the active window (like Fn+Ctrl+F).
         if (isOverCustomDock || isOverNativeDock), absY >= absX {
             guard sample.timestamp >= verticalCooldownUntil, !verticalLockedUntilGestureEnd else { return nil }
 
             if physicalUp < 0 {
+                accumulatedUp = 0
                 accumulatedDown += (-physicalUp)
+                if accumulatedDown >= thresholds.verticalThreshold {
+                    accumulatedDown = 0
+                    verticalCooldownUntil = sample.timestamp + verticalCooldown
+                    verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                    return .hide
+                }
+            } else if physicalUp > 0, thresholds.scrollUpAgainToFillWindow {
+                accumulatedDown = 0
+                accumulatedUp += physicalUp
+                if accumulatedUp >= thresholds.verticalThreshold {
+                    accumulatedUp = 0
+                    verticalCooldownUntil = sample.timestamp + desktopCooldown
+                    verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                    return .fillActiveWindow
+                }
             } else {
+                accumulatedUp = 0
                 accumulatedDown = 0
-            }
-
-            if accumulatedDown >= thresholds.verticalThreshold {
-                accumulatedDown = 0
-                verticalCooldownUntil = sample.timestamp + verticalCooldown
-                verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
-                return .hide
             }
         }
 

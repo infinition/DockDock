@@ -4,12 +4,17 @@ import Foundation
 @MainActor
 public final class RunningAppsMonitor: ObservableObject {
     @Published public private(set) var runningAppPaths: Set<String> = []
+    public private(set) var lastExternalFrontmostApp: NSRunningApplication?
     public var onChange: (() -> Void)?
 
     private var observers: [NSObjectProtocol] = []
 
     public init() {
         refresh()
+        if let front = NSWorkspace.shared.frontmostApplication,
+           front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            lastExternalFrontmostApp = front
+        }
         let center = NSWorkspace.shared.notificationCenter
         let names: [Notification.Name] = [
             NSWorkspace.didLaunchApplicationNotification,
@@ -23,6 +28,20 @@ public final class RunningAppsMonitor: ObservableObject {
             }
             observers.append(token)
         }
+
+        let activateToken = center.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let activated = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            Task { @MainActor in
+                if let app = activated, app.bundleIdentifier != Bundle.main.bundleIdentifier {
+                    self?.lastExternalFrontmostApp = app
+                }
+            }
+        }
+        observers.append(activateToken)
     }
 
     public func stop() {

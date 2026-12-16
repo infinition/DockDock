@@ -12,6 +12,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
     public var naturalHorizontalSwipe: Bool
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
+    public var scrollUpAgainToFillWindow: Bool
     public var showDrawerBar: Bool
     public var showRunningIndicators: Bool
     public var gapAboveNativeDock: Double
@@ -31,6 +32,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         naturalHorizontalSwipe: Bool = true,
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
+        scrollUpAgainToFillWindow: Bool = true,
         showDrawerBar: Bool = false,
         showRunningIndicators: Bool = true,
         gapAboveNativeDock: Double = 10,
@@ -49,6 +51,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         self.naturalHorizontalSwipe = naturalHorizontalSwipe
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
+        self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
         self.showDrawerBar = showDrawerBar
         self.showRunningIndicators = showRunningIndicators
         self.gapAboveNativeDock = gapAboveNativeDock
@@ -69,6 +72,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         case naturalHorizontalSwipe
         case invertVerticalReveal
         case scrollDownToShowDesktop
+        case scrollUpAgainToFillWindow
         case showDrawerBar
         case showRunningIndicators
         case gapAboveNativeDock
@@ -91,6 +95,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         naturalHorizontalSwipe = try c.decodeIfPresent(Bool.self, forKey: .naturalHorizontalSwipe) ?? defaults.naturalHorizontalSwipe
         invertVerticalReveal = try c.decodeIfPresent(Bool.self, forKey: .invertVerticalReveal) ?? defaults.invertVerticalReveal
         scrollDownToShowDesktop = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToShowDesktop) ?? defaults.scrollDownToShowDesktop
+        scrollUpAgainToFillWindow = try c.decodeIfPresent(Bool.self, forKey: .scrollUpAgainToFillWindow) ?? defaults.scrollUpAgainToFillWindow
         showDrawerBar = try c.decodeIfPresent(Bool.self, forKey: .showDrawerBar) ?? defaults.showDrawerBar
         showRunningIndicators = try c.decodeIfPresent(Bool.self, forKey: .showRunningIndicators) ?? defaults.showRunningIndicators
         gapAboveNativeDock = try c.decodeIfPresent(Double.self, forKey: .gapAboveNativeDock) ?? defaults.gapAboveNativeDock
