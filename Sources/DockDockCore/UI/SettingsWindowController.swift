@@ -173,6 +173,13 @@ struct SettingsRootView: View {
 
                 Toggle(localizer.tr("settings.gestures.natural_horizontal"), isOn: $store.settings.naturalHorizontalSwipe)
                 Toggle(localizer.tr("settings.gestures.invert_vertical"), isOn: $store.settings.invertVerticalReveal)
+
+                Divider()
+
+                Toggle(localizer.tr("settings.gestures.scroll_down_show_desktop"), isOn: $store.settings.scrollDownToShowDesktop)
+                Text(localizer.tr("settings.gestures.scroll_down_show_desktop_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

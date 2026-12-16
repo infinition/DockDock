@@ -31,6 +31,7 @@ public struct ScrollSample: Sendable, Equatable {
 public enum GestureAction: Sendable, Equatable {
     case reveal
     case hide
+    case showDesktop
     case switchDrawer(delta: Int)
 }
 
@@ -39,23 +40,27 @@ public struct GestureThresholds: Sendable, Equatable {
     public var horizontalThreshold: Double
     public var naturalHorizontalSwipe: Bool
     public var invertVerticalReveal: Bool
+    public var scrollDownToShowDesktop: Bool
 
     public init(
         verticalThreshold: Double = 16,
         horizontalThreshold: Double = 34,
         naturalHorizontalSwipe: Bool = true,
-        invertVerticalReveal: Bool = false
+        invertVerticalReveal: Bool = false,
+        scrollDownToShowDesktop: Bool = true
     ) {
         self.verticalThreshold = verticalThreshold
         self.horizontalThreshold = horizontalThreshold
         self.naturalHorizontalSwipe = naturalHorizontalSwipe
         self.invertVerticalReveal = invertVerticalReveal
+        self.scrollDownToShowDesktop = scrollDownToShowDesktop
     }
 }
 
-/// Pure state machine converting scroll samples into DockDock reveal, hide, and drawer switch actions.
+/// Pure state machine converting scroll samples into DockDock reveal, hide, show-desktop, and drawer switch actions.
 public final class GestureClassifier {
-    private var accumulatedVertical: Double = 0
+    private var accumulatedUp: Double = 0
+    private var accumulatedDown: Double = 0
     private var accumulatedHorizontal: Double = 0
     private var lastSampleTime: TimeInterval = 0
     private var verticalCooldownUntil: TimeInterval = 0
@@ -65,15 +70,25 @@ public final class GestureClassifier {
 
     private let idleResetInterval: TimeInterval = 0.28
     private let verticalCooldown: TimeInterval = 0.35
+    private let desktopCooldown: TimeInterval = 0.45
     private let horizontalCooldown: TimeInterval = 0.30
 
     public init() {}
 
     public func reset() {
-        accumulatedVertical = 0
+        accumulatedUp = 0
+        accumulatedDown = 0
         accumulatedHorizontal = 0
         horizontalLockedUntilGestureEnd = false
         verticalLockedUntilGestureEnd = false
+    }
+
+    /// Clears partial scroll accumulators without releasing an active gesture lock or cooldown.
+    /// Prevents a downward swipe that hides DockDock from chaining into Show Desktop on the same swipe.
+    public func clearAccumulatorsPreservingLocks() {
+        accumulatedUp = 0
+        accumulatedDown = 0
+        accumulatedHorizontal = 0
     }
 
     public func process(
@@ -83,7 +98,6 @@ public final class GestureClassifier {
         isOverNativeDock: Bool,
         isOverCustomDock: Bool
     ) -> GestureAction? {
-        // Ignore inertial momentum tail so a single swipe never double-triggers.
         if sample.isMomentum {
             return nil
         }
@@ -93,31 +107,24 @@ public final class GestureClassifier {
             return nil
         }
 
-        // Reset accumulators after a brief pause between distinct gestures or wheel notches.
         if sample.timestamp - lastSampleTime > idleResetInterval {
-            accumulatedVertical = 0
+            accumulatedUp = 0
+            accumulatedDown = 0
             accumulatedHorizontal = 0
             horizontalLockedUntilGestureEnd = false
             verticalLockedUntilGestureEnd = false
         }
         lastSampleTime = sample.timestamp
 
-        // Normalize discrete mouse wheel clicks (typically 1..3 units per notch) to points.
         let scale: Double = sample.hasPreciseDeltas ? 1.0 : 12.0
         let dx = sample.deltaX * scale
         let dy = sample.deltaY * scale
 
-        // Physical upward finger/wheel motion:
-        // With Natural Scrolling ON, moving fingers UP produces negative scrollingDeltaY.
-        // With Natural Scrolling OFF, rolling wheel / moving fingers UP produces positive scrollingDeltaY.
         var physicalUp = sample.isDirectionInverted ? -dy : dy
         if thresholds.invertVerticalReveal {
             physicalUp = -physicalUp
         }
 
-        // Horizontal swipe direction:
-        // With Natural Scrolling ON, swiping fingers LEFT produces negative scrollingDeltaX,
-        // which naturally brings the NEXT drawer (+1) in from the right.
         var horizontalStepSignal = -dx
         if !sample.isDirectionInverted {
             horizontalStepSignal = dx
@@ -129,26 +136,39 @@ public final class GestureClassifier {
         let absX = abs(dx)
         let absY = abs(dy)
 
-        // When hidden: only upward vertical scroll over the native Dock triggers reveal.
+        // When hidden:
+        // - Upward vertical scroll over the native Dock reveals DockDock.
+        // - Downward vertical scroll over the native Dock (if enabled) hides all open apps to show Desktop.
         if !isDockVisible {
             guard isOverNativeDock else {
-                accumulatedVertical = 0
+                accumulatedUp = 0
+                accumulatedDown = 0
                 return nil
             }
             guard absY >= absX else { return nil }
             guard sample.timestamp >= verticalCooldownUntil, !verticalLockedUntilGestureEnd else { return nil }
 
             if physicalUp > 0 {
-                accumulatedVertical += physicalUp
+                accumulatedDown = 0
+                accumulatedUp += physicalUp
+                if accumulatedUp >= thresholds.verticalThreshold {
+                    accumulatedUp = 0
+                    verticalCooldownUntil = sample.timestamp + verticalCooldown
+                    verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                    return .reveal
+                }
+            } else if physicalUp < 0, thresholds.scrollDownToShowDesktop {
+                accumulatedUp = 0
+                accumulatedDown += (-physicalUp)
+                if accumulatedDown >= thresholds.verticalThreshold {
+                    accumulatedDown = 0
+                    verticalCooldownUntil = sample.timestamp + desktopCooldown
+                    verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                    return .showDesktop
+                }
             } else {
-                accumulatedVertical = 0
-            }
-
-            if accumulatedVertical >= thresholds.verticalThreshold {
-                accumulatedVertical = 0
-                verticalCooldownUntil = sample.timestamp + verticalCooldown
-                verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
-                return .reveal
+                accumulatedUp = 0
+                accumulatedDown = 0
             }
             return nil
         }
@@ -158,7 +178,6 @@ public final class GestureClassifier {
         if (isOverCustomDock || isOverNativeDock), absX > absY * 1.15 {
             guard sample.timestamp >= horizontalCooldownUntil, !horizontalLockedUntilGestureEnd else { return nil }
 
-            // Reset accumulator if user reversed swipe direction mid-gesture.
             if (accumulatedHorizontal > 0 && horizontalStepSignal < 0)
                 || (accumulatedHorizontal < 0 && horizontalStepSignal > 0) {
                 accumulatedHorizontal = 0
@@ -180,13 +199,13 @@ public final class GestureClassifier {
             guard sample.timestamp >= verticalCooldownUntil, !verticalLockedUntilGestureEnd else { return nil }
 
             if physicalUp < 0 {
-                accumulatedVertical += (-physicalUp)
+                accumulatedDown += (-physicalUp)
             } else {
-                accumulatedVertical = 0
+                accumulatedDown = 0
             }
 
-            if accumulatedVertical >= thresholds.verticalThreshold {
-                accumulatedVertical = 0
+            if accumulatedDown >= thresholds.verticalThreshold {
+                accumulatedDown = 0
                 verticalCooldownUntil = sample.timestamp + verticalCooldown
                 verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
                 return .hide

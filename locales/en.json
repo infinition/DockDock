@@ -96,6 +96,8 @@
   "settings.gestures.horizontal_threshold": "Drawer swipe distance",
   "settings.gestures.natural_horizontal": "Natural horizontal swipe",
   "settings.gestures.invert_vertical": "Invert reveal scroll direction",
+  "settings.gestures.scroll_down_show_desktop": "Scroll down on macOS Dock to show Desktop",
+  "settings.gestures.scroll_down_show_desktop_hint": "When DockDock is hidden, scrolling down over the macOS Dock hides all open apps to reveal the Desktop.",
   "settings.gestures.unit_seconds": "%.2f s",
   "settings.gestures.unit_points": "%d pt",
 

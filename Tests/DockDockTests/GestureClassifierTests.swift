@@ -128,4 +128,93 @@ final class GestureClassifierTests: XCTestCase {
             .hide
         )
     }
+
+    func testDownwardScrollWhenHiddenShowsDesktopOnlyWhenEnabled() {
+        let classifier = GestureClassifier()
+        let disabledThresholds = GestureThresholds(verticalThreshold: 16, horizontalThreshold: 30, scrollDownToShowDesktop: false)
+        let enabledThresholds = GestureThresholds(verticalThreshold: 16, horizontalThreshold: 30, scrollDownToShowDesktop: true)
+
+        // Natural scrolling ON: fingers moving DOWN sends positive scrollingDeltaY.
+        let downSwipe = ScrollSample(
+            deltaX: 0,
+            deltaY: 20,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 4.00
+        )
+
+        XCTAssertNil(
+            classifier.process(sample: downSwipe, thresholds: disabledThresholds, isDockVisible: false, isOverNativeDock: true, isOverCustomDock: false)
+        )
+
+        XCTAssertEqual(
+            classifier.process(sample: downSwipe, thresholds: enabledThresholds, isDockVisible: false, isOverNativeDock: true, isOverCustomDock: false),
+            .showDesktop
+        )
+    }
+
+    func testHidingDockDoesNotChainIntoShowDesktopOnSameSwipe() {
+        let classifier = GestureClassifier()
+        let thresholds = GestureThresholds(verticalThreshold: 16, horizontalThreshold: 30, scrollDownToShowDesktop: true)
+
+        let hideSwipe = ScrollSample(
+            deltaX: 0,
+            deltaY: 20,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 5.00
+        )
+        XCTAssertEqual(
+            classifier.process(sample: hideSwipe, thresholds: thresholds, isDockVisible: true, isOverNativeDock: true, isOverCustomDock: false),
+            .hide
+        )
+
+        // Dock becomes hidden; locks are preserved while fingers are still down.
+        classifier.clearAccumulatorsPreservingLocks()
+
+        let continuedDown = ScrollSample(
+            deltaX: 0,
+            deltaY: 24,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 5.04
+        )
+        XCTAssertNil(
+            classifier.process(sample: continuedDown, thresholds: thresholds, isDockVisible: false, isOverNativeDock: true, isOverCustomDock: false)
+        )
+
+        // After gesture ends and cooldown elapses, a fresh downward swipe triggers showDesktop.
+        let ended = ScrollSample(
+            deltaX: 0,
+            deltaY: 0,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: true,
+            timestamp: 5.08
+        )
+        XCTAssertNil(
+            classifier.process(sample: ended, thresholds: thresholds, isDockVisible: false, isOverNativeDock: true, isOverCustomDock: false)
+        )
+
+        let freshDown = ScrollSample(
+            deltaX: 0,
+            deltaY: 22,
+            isDirectionInverted: true,
+            hasPreciseDeltas: true,
+            isMomentum: false,
+            isGestureEnded: false,
+            timestamp: 5.60
+        )
+        XCTAssertEqual(
+            classifier.process(sample: freshDown, thresholds: thresholds, isDockVisible: false, isOverNativeDock: true, isOverCustomDock: false),
+            .showDesktop
+        )
+    }
 }

@@ -96,6 +96,8 @@
   "settings.gestures.horizontal_threshold": "Distance de balayage entre tiroirs",
   "settings.gestures.natural_horizontal": "Balayage horizontal naturel",
   "settings.gestures.invert_vertical": "Inverser le sens du scroll d'ouverture",
+  "settings.gestures.scroll_down_show_desktop": "Scroller vers le bas sur le Dock macOS pour afficher le Bureau",
+  "settings.gestures.scroll_down_show_desktop_hint": "Quand DockDock est masqué, scroller vers le bas sur le Dock macOS réduit toutes les apps ouvertes pour afficher uniquement le Bureau.",
   "settings.gestures.unit_seconds": "%.2f s",
   "settings.gestures.unit_points": "%d pt",
 

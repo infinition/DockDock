@@ -77,7 +77,8 @@ public final class DockController: DockContentViewDelegate {
                 verticalThreshold: s.verticalScrollThreshold,
                 horizontalThreshold: s.horizontalScrollThreshold,
                 naturalHorizontalSwipe: s.naturalHorizontalSwipe,
-                invertVerticalReveal: s.invertVerticalReveal
+                invertVerticalReveal: s.invertVerticalReveal,
+                scrollDownToShowDesktop: s.scrollDownToShowDesktop
             )
         }
         gestureEngine.autoHideSettingsProvider = { [weak self] in
@@ -90,6 +91,9 @@ public final class DockController: DockContentViewDelegate {
         }
         gestureEngine.onHide = { [weak self] in
             self?.hideDock()
+        }
+        gestureEngine.onShowDesktop = { [weak self] in
+            self?.showDesktopByHidingApps()
         }
         gestureEngine.onSwitchDrawer = { [weak self] delta in
             self?.switchDrawer(by: delta)
@@ -230,6 +234,27 @@ public final class DockController: DockContentViewDelegate {
         guard store.switchDrawer(by: delta) else { return }
         folderStack.dismiss()
         refreshPanelContentsAndGeometry(slideDirection: delta > 0 ? 1 : -1)
+    }
+
+    /// Hides all visible regular applications (including Finder windows) to reveal the Desktop.
+    public func showDesktopByHidingApps() {
+        let regularApps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        let finder = regularApps.first { $0.bundleIdentifier == "com.apple.finder" }
+
+        // Ensure Finder is briefly unhidden so macOS allows hiding the last visible third-party app.
+        if let finder, finder.isHidden {
+            finder.unhide()
+        }
+
+        for app in regularApps where app.bundleIdentifier != "com.apple.finder" {
+            if !app.isHidden {
+                app.hide()
+            }
+        }
+
+        if let finder {
+            finder.hide()
+        }
     }
 
     private func refreshPanelContentsAndGeometry(slideDirection: Int) {

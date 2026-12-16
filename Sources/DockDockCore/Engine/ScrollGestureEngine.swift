@@ -12,6 +12,7 @@ public final class ScrollGestureEngine {
 
     public var onReveal: ((NSScreen) -> Void)?
     public var onHide: (() -> Void)?
+    public var onShowDesktop: (() -> Void)?
     public var onSwitchDrawer: ((Int) -> Void)?
 
     private let classifier = GestureClassifier()
@@ -92,7 +93,7 @@ public final class ScrollGestureEngine {
         } else {
             cancelAutoHide()
             deactivateVisibleMonitors()
-            classifier.reset()
+            classifier.clearAccumulatorsPreservingLocks()
         }
     }
 
@@ -242,6 +243,8 @@ public final class ScrollGestureEngine {
             onReveal?(screen)
         case .hide:
             onHide?()
+        case .showDesktop:
+            onShowDesktop?()
         case .switchDrawer(let delta):
             onSwitchDrawer?(delta)
         }
