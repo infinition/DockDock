@@ -20,7 +20,7 @@ permissions:
 
 jobs:
   release-macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - name: Checkout
@@ -45,6 +45,7 @@ jobs:
       - name: Build DockDock.app, DMG and ZIP
         env:
           VERSION: ${{ steps.ver.outputs.version }}
+          SWIFT_BUILD_TRIPLE: arm64-apple-macosx14.0
         run: ./scripts/build_app.sh --dmg
 
       - name: Publish GitHub Release

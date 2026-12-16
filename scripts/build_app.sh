@@ -11,10 +11,15 @@ INSTALL_APP="/Applications/${APP_NAME}.app"
 
 cd "$ROOT_DIR"
 
-echo "Building release binary..."
-swift build -c release
+SWIFT_BUILD_OPTIONS=()
+if [ -n "${SWIFT_BUILD_TRIPLE:-}" ]; then
+    SWIFT_BUILD_OPTIONS+=(--triple "$SWIFT_BUILD_TRIPLE")
+fi
 
-BIN_PATH="$(swift build -c release --show-bin-path)/${APP_NAME}"
+echo "Building release binary..."
+swift build -c release "${SWIFT_BUILD_OPTIONS[@]}"
+
+BIN_PATH="$(swift build -c release --show-bin-path "${SWIFT_BUILD_OPTIONS[@]}")/${APP_NAME}"
 if [ ! -x "$BIN_PATH" ]; then
     echo "Error: compiled binary not found at $BIN_PATH"
     exit 1
