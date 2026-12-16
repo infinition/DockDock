@@ -157,7 +157,7 @@ public final class GestureClassifier {
 
             if thresholds.backgroundAppPickerActive {
                 if absX > absY * 1.15 {
-                    accumulatedHorizontal += horizontalStepSignal
+                    accumulatedHorizontal -= horizontalStepSignal
                     let threshold = max(1, thresholds.horizontalThreshold)
                     if abs(accumulatedHorizontal) >= threshold {
                         let direction = accumulatedHorizontal > 0 ? 1.0 : -1.0
