@@ -173,7 +173,8 @@ public final class GestureClassifier {
                 if physicalUp > 0 {
                     accumulatedDown = 0
                     accumulatedUp += physicalUp
-                    if accumulatedUp >= thresholds.verticalThreshold {
+                    let confirmationThreshold = max(40, thresholds.verticalThreshold)
+                    if accumulatedUp >= confirmationThreshold {
                         accumulatedUp = 0
                         verticalCooldownUntil = sample.timestamp + desktopCooldown
                         verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
