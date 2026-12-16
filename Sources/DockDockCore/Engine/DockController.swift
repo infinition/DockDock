@@ -14,6 +14,9 @@ public final class DockController: DockContentViewDelegate {
     private let folderStack: FolderStackPanelController
     private let menuBar: MenuBarController
     private var settingsController: SettingsWindowController?
+    private var backgroundAppPicker: BackgroundAppPickerPanel?
+    private var backgroundApps: [NSRunningApplication] = []
+    private var selectedBackgroundAppIndex = 0
 
     private var cancellables = Set<AnyCancellable>()
     private var isDockVisible = false
@@ -24,10 +27,15 @@ public final class DockController: DockContentViewDelegate {
         let hiddenAppPIDs: [pid_t]
         let previousFrontmostPID: pid_t?
         let minimizedFinderWindows: [AXUIElement]
+        let minimizedSystemSettingsWindows: [AXUIElement]
         let finderWasHiddenBeforeHide: Bool
         let finderWasHiddenByDockDock: Bool
     }
     private var desktopRestoreSnapshot: DesktopRestoreSnapshot?
+
+    private var isBackgroundAppPickerActive: Bool {
+        backgroundAppPicker?.isVisible == true && !backgroundApps.isEmpty
+    }
 
     public init(store: DockStore = DockStore(), localizer: Localizer = .shared) {
         self.store = store
@@ -49,6 +57,7 @@ public final class DockController: DockContentViewDelegate {
 
     public func stop() {
         folderStack.dismiss()
+        backgroundAppPicker?.dismissPicker()
         gestureEngine.stop()
         runningApps.stop()
         store.stopCloudWatcher()
@@ -88,7 +97,8 @@ public final class DockController: DockContentViewDelegate {
                 naturalHorizontalSwipe: s.naturalHorizontalSwipe,
                 invertVerticalReveal: s.invertVerticalReveal,
                 scrollDownToShowDesktop: s.scrollDownToShowDesktop,
-                scrollUpAgainToFillWindow: s.scrollUpAgainToFillWindow
+                scrollUpAgainToFillWindow: s.scrollUpAgainToFillWindow,
+                backgroundAppPickerActive: self?.isBackgroundAppPickerActive ?? false
             )
         }
         gestureEngine.autoHideSettingsProvider = { [weak self] in
@@ -122,6 +132,19 @@ public final class DockController: DockContentViewDelegate {
             guard let self else { return }
             self.triggerGestureHaptic()
             self.switchDrawer(by: delta)
+        }
+        gestureEngine.onSelectBackgroundApp = { [weak self] delta in
+            guard let self else { return }
+            self.triggerGestureHaptic()
+            self.selectBackgroundApp(by: delta)
+        }
+        gestureEngine.onConfirmBackgroundApp = { [weak self] in
+            guard let self else { return }
+            self.triggerGestureHaptic()
+            self.confirmSelectedBackgroundApp()
+        }
+        gestureEngine.onCancelBackgroundApp = { [weak self] in
+            self?.dismissBackgroundAppPicker()
         }
 
         menuBar.isDockVisibleProvider = { [weak self] in
@@ -271,12 +294,13 @@ public final class DockController: DockContentViewDelegate {
     /// Toggles Show Desktop:
     /// - If any regular app or Finder browser window is visible -> hides all apps and minimizes Finder windows,
     ///   saving a snapshot of what was hidden.
-    /// - If Desktop is already clear and a snapshot exists -> restores all previously hidden apps & Finder windows.
+    /// - If Desktop is already clear and a snapshot exists -> opens a picker for the background apps.
     public func showDesktopByHidingApps() {
-        let regularApps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
-        let finder = regularApps.first { $0.bundleIdentifier == "com.apple.finder" }
-        let visibleNonFinderApps = regularApps.filter {
-            $0.bundleIdentifier != "com.apple.finder" && !$0.isHidden
+        let manageableApps = NSWorkspace.shared.runningApplications.filter(isManagedApplication)
+        let finder = manageableApps.first { $0.bundleIdentifier == "com.apple.finder" }
+        let visiblePIDs = WindowFitter.visibleApplicationPIDs()
+        let visibleNonFinderApps = manageableApps.filter {
+            $0.bundleIdentifier != "com.apple.finder" && !$0.isHidden && visiblePIDs.contains($0.processIdentifier)
         }
         let hasVisibleFinderWindows = WindowFitter.finderHasVisibleNormalWindows()
         let hasAnythingVisible = !visibleNonFinderApps.isEmpty || hasVisibleFinderWindows
@@ -287,31 +311,9 @@ public final class DockController: DockContentViewDelegate {
         )
 
         switch decision {
-        case .restoreSaved:
-            guard let snapshot = desktopRestoreSnapshot else { return }
-            desktopRestoreSnapshot = nil
-
-            for pid in snapshot.hiddenAppPIDs {
-                if let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
-                    app.unhide()
-                }
-            }
-            WindowFitter.restoreMinimizedFinderWindows(snapshot.minimizedFinderWindows)
-
-            if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
-                if snapshot.finderWasHiddenByDockDock {
-                    finder.unhide()
-                }
-                if snapshot.finderWasHiddenBeforeHide {
-                    finder.hide()
-                }
-            }
-
-            if let frontPID = snapshot.previousFrontmostPID,
-               let frontApp = NSRunningApplication(processIdentifier: frontPID),
-               !frontApp.isTerminated {
-                frontApp.activate()
-            }
+        case .showBackgroundAppPicker:
+            guard store.settings.scrollDownToSelectBackgroundApp else { return }
+            presentBackgroundAppPicker()
 
         case .hideAll:
             let previousSnapshot = desktopRestoreSnapshot
@@ -330,9 +332,15 @@ public final class DockController: DockContentViewDelegate {
             }
 
             var hiddenPIDs: [pid_t] = []
+            var minimizedSystemSettingsWindows: [AXUIElement] = previousSnapshot?.minimizedSystemSettingsWindows ?? []
             for app in visibleNonFinderApps {
                 if app.hide() {
                     hiddenPIDs.append(app.processIdentifier)
+                } else if app.bundleIdentifier == "com.apple.systempreferences",
+                          let minimized = WindowFitter.minimizeApplicationWindows(app, promptIfUntrusted: true),
+                          !minimized.isEmpty {
+                    hiddenPIDs.append(app.processIdentifier)
+                    minimizedSystemSettingsWindows.append(contentsOf: minimized)
                 }
             }
 
@@ -344,11 +352,12 @@ public final class DockController: DockContentViewDelegate {
 
             let savedFinderWindows = (previousSnapshot?.minimizedFinderWindows ?? []) + (minimizedFinder ?? [])
             let allHiddenPIDs = Array(Set((previousSnapshot?.hiddenAppPIDs ?? []) + hiddenPIDs))
-            if !allHiddenPIDs.isEmpty || !savedFinderWindows.isEmpty || finderWasHiddenByDockDock {
+            if !allHiddenPIDs.isEmpty || !savedFinderWindows.isEmpty || !minimizedSystemSettingsWindows.isEmpty || finderWasHiddenByDockDock {
                 desktopRestoreSnapshot = DesktopRestoreSnapshot(
                     hiddenAppPIDs: allHiddenPIDs,
                     previousFrontmostPID: frontPID,
                     minimizedFinderWindows: savedFinderWindows,
+                    minimizedSystemSettingsWindows: minimizedSystemSettingsWindows,
                     finderWasHiddenBeforeHide: finderWasHiddenBeforeHide,
                     finderWasHiddenByDockDock: finderWasHiddenByDockDock
                 )
@@ -357,6 +366,82 @@ public final class DockController: DockContentViewDelegate {
         case .none:
             break
         }
+    }
+
+    private func isManagedApplication(_ app: NSRunningApplication) -> Bool {
+        guard !app.isTerminated, app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+        return app.activationPolicy == .regular || app.bundleIdentifier == "com.apple.systempreferences"
+    }
+
+    private func presentBackgroundAppPicker() {
+        guard let snapshot = desktopRestoreSnapshot else { return }
+        let savedPIDs = Set(snapshot.hiddenAppPIDs)
+        let finderPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.processIdentifier
+        let settingsPID = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.systempreferences").first?.processIdentifier
+        let includeFinder = !snapshot.minimizedFinderWindows.isEmpty || snapshot.finderWasHiddenByDockDock
+        let includeSettings = !snapshot.minimizedSystemSettingsWindows.isEmpty
+        backgroundApps = NSWorkspace.shared.runningApplications
+            .filter { app in
+                isManagedApplication(app)
+                    && (savedPIDs.contains(app.processIdentifier)
+                        || app.isHidden
+                        || (includeFinder && app.processIdentifier == finderPID)
+                        || (includeSettings && app.processIdentifier == settingsPID))
+            }
+            .sorted {
+                ($0.localizedName ?? $0.bundleIdentifier ?? "").localizedCaseInsensitiveCompare(
+                    $1.localizedName ?? $1.bundleIdentifier ?? ""
+                ) == .orderedAscending
+            }
+        guard !backgroundApps.isEmpty else { return }
+        selectedBackgroundAppIndex = 0
+        if backgroundAppPicker == nil {
+            backgroundAppPicker = BackgroundAppPickerPanel(localizer: localizer)
+        }
+        let screen = NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+        backgroundAppPicker?.show(
+            application: backgroundApps[selectedBackgroundAppIndex],
+            index: selectedBackgroundAppIndex,
+            count: backgroundApps.count,
+            on: screen,
+            gap: CGFloat(store.settings.gapAboveNativeDock),
+            clarity: CGFloat(store.settings.glassClarity)
+        )
+    }
+
+    private func selectBackgroundApp(by delta: Int) {
+        guard isBackgroundAppPickerActive, !backgroundApps.isEmpty else { return }
+        selectedBackgroundAppIndex = (selectedBackgroundAppIndex + delta + backgroundApps.count) % backgroundApps.count
+        backgroundAppPicker?.update(
+            application: backgroundApps[selectedBackgroundAppIndex],
+            index: selectedBackgroundAppIndex,
+            count: backgroundApps.count
+        )
+    }
+
+    private func confirmSelectedBackgroundApp() {
+        guard isBackgroundAppPickerActive,
+              backgroundApps.indices.contains(selectedBackgroundAppIndex) else { return }
+        let app = backgroundApps[selectedBackgroundAppIndex]
+        if app.bundleIdentifier == "com.apple.finder", let snapshot = desktopRestoreSnapshot {
+            WindowFitter.restoreMinimizedWindows(snapshot.minimizedFinderWindows)
+            if snapshot.finderWasHiddenByDockDock {
+                app.unhide()
+            }
+        } else if app.bundleIdentifier == "com.apple.systempreferences", let snapshot = desktopRestoreSnapshot {
+            WindowFitter.restoreMinimizedWindows(snapshot.minimizedSystemSettingsWindows)
+            app.unhide()
+        } else {
+            app.unhide()
+        }
+        app.activate(options: [.activateAllWindows])
+        dismissBackgroundAppPicker()
+    }
+
+    private func dismissBackgroundAppPicker() {
+        backgroundAppPicker?.dismissPicker()
+        backgroundApps.removeAll()
+        selectedBackgroundAppIndex = 0
     }
 
     /// Expands the active user window to fill the screen visible frame (like Fn+Ctrl+F),

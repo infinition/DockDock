@@ -68,10 +68,10 @@ final class WindowFitterTests: XCTestCase {
             .hideAll
         )
 
-        // Desktop clear + snapshot saved -> restore saved apps and Finder windows
+        // Desktop clear + snapshot saved -> show the background app picker
         XCTAssertEqual(
             WindowFitter.decideDesktopToggleAction(hasVisibleAppsOrFinderWindows: false, hasSavedSnapshot: true),
-            .restoreSaved
+            .showBackgroundAppPicker
         )
 
         // Desktop clear + nothing saved -> no-op

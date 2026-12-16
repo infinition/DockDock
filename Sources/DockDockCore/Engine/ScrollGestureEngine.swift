@@ -15,6 +15,9 @@ public final class ScrollGestureEngine {
     public var onShowDesktop: (() -> Void)?
     public var onFillActiveWindow: (() -> Void)?
     public var onSwitchDrawer: ((Int) -> Void)?
+    public var onSelectBackgroundApp: ((Int) -> Void)?
+    public var onConfirmBackgroundApp: (() -> Void)?
+    public var onCancelBackgroundApp: (() -> Void)?
 
     private let classifier = GestureClassifier()
     private var globalScrollMonitor: Any?
@@ -48,19 +51,28 @@ public final class ScrollGestureEngine {
         }
 
         localKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.isDockVisibleProvider() else { return event }
+            guard let self else { return event }
+            let pickerActive = self.thresholdsProvider().backgroundAppPickerActive
+            guard self.isDockVisibleProvider() || pickerActive else { return event }
             if let firstResponder = event.window?.firstResponder, firstResponder is NSTextView {
                 return event
             }
             switch event.keyCode {
             case 53: // Escape
-                self.onHide?(false)
+                if pickerActive {
+                    self.onCancelBackgroundApp?()
+                } else {
+                    self.onHide?(false)
+                }
                 return nil
             case 123: // Left arrow
-                self.onSwitchDrawer?(-1)
+                if pickerActive { self.onSelectBackgroundApp?(-1) } else { self.onSwitchDrawer?(-1) }
                 return nil
             case 124: // Right arrow
-                self.onSwitchDrawer?(1)
+                if pickerActive { self.onSelectBackgroundApp?(1) } else { self.onSwitchDrawer?(1) }
+                return nil
+            case 126 where pickerActive: // Up arrow
+                self.onConfirmBackgroundApp?()
                 return nil
             default:
                 return event
@@ -147,9 +159,15 @@ public final class ScrollGestureEngine {
 
         visibleGlobalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.isDockVisibleProvider() else { return }
+                guard let self else { return }
+                let pickerActive = self.thresholdsProvider().backgroundAppPickerActive
+                guard self.isDockVisibleProvider() || pickerActive else { return }
                 if self.isInteractionActiveProvider() { return }
                 let mouse = NSEvent.mouseLocation
+                if pickerActive && !self.isPointerInsideNativeDock(mouse) {
+                    self.onCancelBackgroundApp?()
+                    return
+                }
                 // Do NOT hide on mouseDown inside DockDock, popover, or the native macOS Dock
                 // (so dragging an icon from the official macOS Dock toward DockDock keeps DockDock open).
                 if self.isPointerInsideCustomOrPopover(mouse) || self.isPointerInsideNativeDock(mouse) {
@@ -236,7 +254,7 @@ public final class ScrollGestureEngine {
             isOverNativeDock: isOverNativeDock,
             isOverCustomDock: isOverCustomDock
         ) else {
-            return isOverCustomDock
+            return isOverCustomDock || (thresholdsProvider().backgroundAppPickerActive && isOverNativeDock)
         }
 
         switch action {
@@ -250,6 +268,10 @@ public final class ScrollGestureEngine {
             onFillActiveWindow?()
         case .switchDrawer(let delta):
             onSwitchDrawer?(delta)
+        case .selectBackgroundApp(let delta):
+            onSelectBackgroundApp?(delta)
+        case .confirmBackgroundApp:
+            onConfirmBackgroundApp?()
         }
         return true
     }

@@ -212,6 +212,12 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle(localizer.tr("settings.gestures.scroll_down_select_background_app"), isOn: $store.settings.scrollDownToSelectBackgroundApp)
+                    .disabled(!store.settings.scrollDownToShowDesktop)
+                Text(localizer.tr("settings.gestures.scroll_down_select_background_app_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 Toggle(localizer.tr("settings.gestures.scroll_up_fill_window"), isOn: $store.settings.scrollUpAgainToFillWindow)
                 Text(localizer.tr("settings.gestures.scroll_up_fill_window_hint"))
                     .font(.caption)

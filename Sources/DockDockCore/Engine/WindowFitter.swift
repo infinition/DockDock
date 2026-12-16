@@ -10,7 +10,7 @@ public enum WindowFillTransition: Sendable, Equatable {
 
 public enum DesktopToggleAction: Sendable, Equatable {
     case hideAll
-    case restoreSaved
+    case showBackgroundAppPicker
     case none
 }
 
@@ -51,7 +51,7 @@ public enum WindowFitter {
 
     /// Pure decision helper for Show Desktop toggle:
     /// - If any app or Finder window is currently visible -> hide everything to reveal Desktop.
-    /// - If Desktop is already clear and a previous snapshot exists -> restore all hidden apps & Finder windows.
+    /// - If Desktop is already clear and a previous snapshot exists -> open the background app picker.
     public nonisolated static func decideDesktopToggleAction(
         hasVisibleAppsOrFinderWindows: Bool,
         hasSavedSnapshot: Bool
@@ -59,7 +59,7 @@ public enum WindowFitter {
         if hasVisibleAppsOrFinderWindows {
             return .hideAll
         }
-        return hasSavedSnapshot ? .restoreSaved : .none
+        return hasSavedSnapshot ? .showBackgroundAppPicker : .none
     }
 
     /// Pure geometry check determining whether a window already fills the screen's visible frame
@@ -152,6 +152,18 @@ public enum WindowFitter {
     /// Returns the list of Finder windows minimized, or nil if Accessibility was not granted.
     @discardableResult
     public static func minimizeFinderWindows(promptIfUntrusted: Bool = false) -> [AXUIElement]? {
+        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
+            return []
+        }
+        return minimizeApplicationWindows(finder, promptIfUntrusted: promptIfUntrusted)
+    }
+
+    /// Minimizes standard windows for a running app, for apps that do not honor NSRunningApplication.hide().
+    @discardableResult
+    public static func minimizeApplicationWindows(
+        _ app: NSRunningApplication,
+        promptIfUntrusted: Bool = false
+    ) -> [AXUIElement]? {
         guard AXIsProcessTrusted() else {
             if promptIfUntrusted {
                 requestAccessibilityPrompt()
@@ -159,11 +171,7 @@ public enum WindowFitter {
             return nil
         }
 
-        guard let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else {
-            return []
-        }
-
-        let appElement = AXUIElementCreateApplication(finder.processIdentifier)
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
         var windowsRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
               let windows = windowsRef as? [AXUIElement] else {
@@ -184,14 +192,25 @@ public enum WindowFitter {
         return minimized
     }
 
-    /// Restores Finder windows previously minimized by DockDock.
-    public static func restoreMinimizedFinderWindows(_ windows: [AXUIElement]) {
+    /// Restores app windows previously minimized by DockDock.
+    public static func restoreMinimizedWindows(_ windows: [AXUIElement]) {
         guard AXIsProcessTrusted(), !windows.isEmpty else { return }
         for window in windows {
             if isMinimized(window) {
                 AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
             }
         }
+    }
+
+    public static func visibleApplicationPIDs() -> Set<pid_t> {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return []
+        }
+        return Set(list.compactMap { info in
+            guard (info[kCGWindowLayer as String] as? Int ?? -1) == 0,
+                  (info[kCGWindowAlpha as String] as? Double ?? 0) > 0.01 else { return nil }
+            return info[kCGWindowOwnerPID as String] as? pid_t
+        })
     }
 
     /// Checks via Quartz window list (no Accessibility required) whether Finder currently has any normal window on screen.

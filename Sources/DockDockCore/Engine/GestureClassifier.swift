@@ -34,6 +34,8 @@ public enum GestureAction: Sendable, Equatable {
     case showDesktop
     case fillActiveWindow
     case switchDrawer(delta: Int)
+    case selectBackgroundApp(delta: Int)
+    case confirmBackgroundApp
 }
 
 public struct GestureThresholds: Sendable, Equatable {
@@ -43,6 +45,7 @@ public struct GestureThresholds: Sendable, Equatable {
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
     public var scrollUpAgainToFillWindow: Bool
+    public var backgroundAppPickerActive: Bool
 
     public init(
         verticalThreshold: Double = 16,
@@ -50,7 +53,8 @@ public struct GestureThresholds: Sendable, Equatable {
         naturalHorizontalSwipe: Bool = true,
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
-        scrollUpAgainToFillWindow: Bool = true
+        scrollUpAgainToFillWindow: Bool = true,
+        backgroundAppPickerActive: Bool = false
     ) {
         self.verticalThreshold = verticalThreshold
         self.horizontalThreshold = horizontalThreshold
@@ -58,6 +62,7 @@ public struct GestureThresholds: Sendable, Equatable {
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
         self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
+        self.backgroundAppPickerActive = backgroundAppPickerActive
     }
 }
 
@@ -149,6 +154,39 @@ public final class GestureClassifier {
                 accumulatedDown = 0
                 return nil
             }
+
+            if thresholds.backgroundAppPickerActive {
+                if absX > absY * 1.15 {
+                    guard sample.timestamp >= horizontalCooldownUntil, !horizontalLockedUntilGestureEnd else { return nil }
+                    accumulatedHorizontal += horizontalStepSignal
+                    if abs(accumulatedHorizontal) >= thresholds.horizontalThreshold {
+                        let step = accumulatedHorizontal > 0 ? 1 : -1
+                        accumulatedHorizontal = 0
+                        horizontalCooldownUntil = sample.timestamp + horizontalCooldown
+                        horizontalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                        return .selectBackgroundApp(delta: step)
+                    }
+                    return nil
+                }
+
+                guard absY >= absX else { return nil }
+                guard sample.timestamp >= verticalCooldownUntil, !verticalLockedUntilGestureEnd else { return nil }
+                if physicalUp > 0 {
+                    accumulatedDown = 0
+                    accumulatedUp += physicalUp
+                    if accumulatedUp >= thresholds.verticalThreshold {
+                        accumulatedUp = 0
+                        verticalCooldownUntil = sample.timestamp + desktopCooldown
+                        verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                        return .confirmBackgroundApp
+                    }
+                } else {
+                    accumulatedUp = 0
+                    accumulatedDown = 0
+                }
+                return nil
+            }
+
             guard absY >= absX else { return nil }
             guard sample.timestamp >= verticalCooldownUntil, !verticalLockedUntilGestureEnd else { return nil }
 
