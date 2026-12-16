@@ -51,8 +51,7 @@ public final class BackgroundAppPickerPanel: NSPanel {
     private let cardHint = NSTextField(labelWithString: "")
     private let leftChevron = NSImageView()
     private let rightChevron = NSImageView()
-    private let listScrollView = NSScrollView()
-    private let listDocumentView = NSView()
+    private let listViewport = NSView()
     private let listName = NSTextField(labelWithString: "")
     private let listCount = NSTextField(labelWithString: "")
     private let listHint = NSTextField(labelWithString: "")
@@ -171,12 +170,9 @@ public final class BackgroundAppPickerPanel: NSPanel {
             content.addSubview(chevron)
         }
 
-        listScrollView.drawsBackground = false
-        listScrollView.borderType = .noBorder
-        listScrollView.hasHorizontalScroller = false
-        listScrollView.hasVerticalScroller = false
-        listScrollView.documentView = listDocumentView
-        content.addSubview(listScrollView)
+        listViewport.wantsLayer = true
+        listViewport.layer?.masksToBounds = true
+        content.addSubview(listViewport)
         content.addSubview(listName)
         content.addSubview(listCount)
         content.addSubview(listHint)
@@ -213,13 +209,21 @@ public final class BackgroundAppPickerPanel: NSPanel {
     }
 
     private func rebuildHorizontalList() {
-        listDocumentView.subviews.forEach { $0.removeFromSuperview() }
+        listViewport.subviews.forEach { $0.removeFromSuperview() }
+        guard !currentApplications.isEmpty else { return }
+
         let itemWidth: CGFloat = 68
-        listDocumentView.frame = NSRect(x: 0, y: 0, width: CGFloat(currentApplications.count) * itemWidth, height: 66)
-        for (index, app) in currentApplications.enumerated() {
-            let item = BackgroundAppPickerIcon(application: app, selected: index == currentIndex)
-            item.frame.origin.x = CGFloat(index) * itemWidth + 2
-            listDocumentView.addSubview(item)
+        let visibleCount = min(currentApplications.count, 7)
+        let viewportWidth = listViewport.bounds.width > 0 ? listViewport.bounds.width : max(0, frame.width - 32)
+        let firstOffset = -(visibleCount / 2)
+        let leadingInset = viewportWidth / 2 - CGFloat(visibleCount / 2) * itemWidth - itemWidth / 2
+
+        for position in 0..<visibleCount {
+            let offset = firstOffset + position
+            let appIndex = (currentIndex + offset + currentApplications.count) % currentApplications.count
+            let item = BackgroundAppPickerIcon(application: currentApplications[appIndex], selected: appIndex == currentIndex)
+            item.frame.origin.x = leadingInset + CGFloat(position) * itemWidth + 2
+            listViewport.addSubview(item)
         }
     }
 
@@ -231,27 +235,14 @@ public final class BackgroundAppPickerPanel: NSPanel {
 
         let isList = currentStyle == .horizontalBar
         [cardIcon, cardName, cardCount, cardHint, leftChevron, rightChevron].forEach { $0.isHidden = isList }
-        [listScrollView, listName, listCount, listHint].forEach { $0.isHidden = !isList }
+        [listViewport, listName, listCount, listHint].forEach { $0.isHidden = !isList }
 
         if isList {
-            listScrollView.frame = NSRect(x: 16, y: 42, width: width - 32, height: 68)
+            listViewport.frame = NSRect(x: 16, y: 42, width: width - 32, height: 68)
             listName.frame = NSRect(x: 18, y: 22, width: width - 36, height: 16)
             listCount.frame = NSRect(x: width - 54, y: 7, width: 42, height: 12)
             listHint.frame = NSRect(x: 18, y: 6, width: width - 80, height: 14)
-            let itemWidth: CGFloat = 68
-            let stripWidth = CGFloat(currentApplications.count) * itemWidth
-            let viewportWidth = listScrollView.contentSize.width
-            let documentWidth = max(stripWidth, viewportWidth)
-            let leadingInset = max(0, (documentWidth - stripWidth) / 2)
-            listDocumentView.frame = NSRect(x: 0, y: 0, width: documentWidth, height: 66)
-            for (index, item) in listDocumentView.subviews.enumerated() {
-                item.frame.origin.x = leadingInset + CGFloat(index) * itemWidth + 2
-            }
-            let maxOrigin = max(0, listDocumentView.frame.width - listScrollView.contentSize.width)
-            let selectedMidX = leadingInset + CGFloat(currentIndex) * itemWidth + 34
-            let targetX = min(max(0, selectedMidX - listScrollView.contentSize.width / 2), maxOrigin)
-            listScrollView.contentView.scroll(to: NSPoint(x: targetX, y: 0))
-            listScrollView.reflectScrolledClipView(listScrollView.contentView)
+            rebuildHorizontalList()
         } else {
             leftChevron.frame = NSRect(x: 24, y: 41, width: 14, height: 22)
             cardIcon.frame = NSRect(x: 54, y: (height - 50) / 2, width: 50, height: 50)
