@@ -24,6 +24,8 @@ public final class DockController: DockContentViewDelegate {
         let hiddenAppPIDs: [pid_t]
         let previousFrontmostPID: pid_t?
         let minimizedFinderWindows: [AXUIElement]
+        let finderWasHiddenBeforeHide: Bool
+        let finderWasHiddenByDockDock: Bool
     }
     private var desktopRestoreSnapshot: DesktopRestoreSnapshot?
 
@@ -296,6 +298,15 @@ public final class DockController: DockContentViewDelegate {
             }
             WindowFitter.restoreMinimizedFinderWindows(snapshot.minimizedFinderWindows)
 
+            if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
+                if snapshot.finderWasHiddenByDockDock {
+                    finder.unhide()
+                }
+                if snapshot.finderWasHiddenBeforeHide {
+                    finder.hide()
+                }
+            }
+
             if let frontPID = snapshot.previousFrontmostPID,
                let frontApp = NSRunningApplication(processIdentifier: frontPID),
                !frontApp.isTerminated {
@@ -303,12 +314,14 @@ public final class DockController: DockContentViewDelegate {
             }
 
         case .hideAll:
+            let previousSnapshot = desktopRestoreSnapshot
+            let finderWasHiddenBeforeHide = previousSnapshot?.finderWasHiddenBeforeHide ?? (finder?.isHidden ?? false)
             let frontPID: pid_t?
             if let front = NSWorkspace.shared.frontmostApplication,
                front.bundleIdentifier != Bundle.main.bundleIdentifier {
-                frontPID = front.processIdentifier
+                frontPID = previousSnapshot?.previousFrontmostPID ?? front.processIdentifier
             } else {
-                frontPID = runningApps.lastExternalFrontmostApp?.processIdentifier
+                frontPID = previousSnapshot?.previousFrontmostPID ?? runningApps.lastExternalFrontmostApp?.processIdentifier
             }
 
             // Ensure Finder is briefly unhidden so macOS allows hiding the last visible third-party app.
@@ -324,16 +337,20 @@ public final class DockController: DockContentViewDelegate {
             }
 
             let minimizedFinder = WindowFitter.minimizeFinderWindows(promptIfUntrusted: hasVisibleFinderWindows)
+            var finderWasHiddenByDockDock = previousSnapshot?.finderWasHiddenByDockDock ?? false
             if minimizedFinder == nil, let finder {
-                finder.hide()
+                finderWasHiddenByDockDock = finder.hide() || finderWasHiddenByDockDock
             }
 
-            let savedFinderWindows = minimizedFinder ?? []
-            if !hiddenPIDs.isEmpty || !savedFinderWindows.isEmpty {
+            let savedFinderWindows = (previousSnapshot?.minimizedFinderWindows ?? []) + (minimizedFinder ?? [])
+            let allHiddenPIDs = Array(Set((previousSnapshot?.hiddenAppPIDs ?? []) + hiddenPIDs))
+            if !allHiddenPIDs.isEmpty || !savedFinderWindows.isEmpty || finderWasHiddenByDockDock {
                 desktopRestoreSnapshot = DesktopRestoreSnapshot(
-                    hiddenAppPIDs: hiddenPIDs,
+                    hiddenAppPIDs: allHiddenPIDs,
                     previousFrontmostPID: frontPID,
-                    minimizedFinderWindows: savedFinderWindows
+                    minimizedFinderWindows: savedFinderWindows,
+                    finderWasHiddenBeforeHide: finderWasHiddenBeforeHide,
+                    finderWasHiddenByDockDock: finderWasHiddenByDockDock
                 )
             }
 
