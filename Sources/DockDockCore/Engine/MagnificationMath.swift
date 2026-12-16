@@ -90,6 +90,57 @@ public enum MagnificationMath {
         return DockRowLayout(items: layouts, totalContentWidth: restTotalWidth, maxItemHeight: maxH)
     }
 
+    /// Computes a macOS-style elastic wave where icons push apart around the hovered icon while
+    /// keeping the total bar width and outer bounds strictly constant (zero pill resizing).
+    public static func computeFixedWidthWaveLayout(
+        itemCount: Int,
+        baseSize: CGFloat,
+        spacing: CGFloat,
+        maxScale: CGFloat,
+        magnificationEnabled: Bool,
+        hoverX: CGFloat?,
+        containerCenterX: CGFloat
+    ) -> DockRowLayout {
+        guard itemCount > 0 else {
+            return DockRowLayout(items: [], totalContentWidth: 0, maxItemHeight: baseSize)
+        }
+
+        let restTotalWidth = CGFloat(itemCount) * baseSize + CGFloat(max(0, itemCount - 1)) * spacing
+        let restFirstCenter = containerCenterX - restTotalWidth / 2.0 + baseSize / 2.0
+        let restLastCenter = containerCenterX + restTotalWidth / 2.0 - baseSize / 2.0
+        let restSpan = restLastCenter - restFirstCenter
+
+        let rawWave = computeRowLayout(
+            itemCount: itemCount,
+            baseSize: baseSize,
+            spacing: spacing,
+            maxScale: maxScale,
+            magnificationEnabled: magnificationEnabled,
+            hoverX: hoverX,
+            containerCenterX: containerCenterX
+        )
+
+        if itemCount == 1 {
+            let only = rawWave.items[0]
+            let centered = MagnifiedItemLayout(index: 0, scale: only.scale, size: only.size, centerX: containerCenterX)
+            return DockRowLayout(items: [centered], totalContentWidth: restTotalWidth, maxItemHeight: only.size)
+        }
+
+        let waveFirstCenter = rawWave.items.first!.centerX
+        let waveLastCenter = rawWave.items.last!.centerX
+        let waveSpan = max(1.0, waveLastCenter - waveFirstCenter)
+
+        var mapped: [MagnifiedItemLayout] = []
+        mapped.reserveCapacity(itemCount)
+        for item in rawWave.items {
+            let t = (item.centerX - waveFirstCenter) / waveSpan
+            let cx = restFirstCenter + t * restSpan
+            mapped.append(MagnifiedItemLayout(index: item.index, scale: item.scale, size: item.size, centerX: cx))
+        }
+
+        return DockRowLayout(items: mapped, totalContentWidth: restTotalWidth, maxItemHeight: rawWave.maxItemHeight)
+    }
+
     /// Expanding layout helper (kept for compatibility and comparison).
     public static func computeRowLayout(
         itemCount: Int,

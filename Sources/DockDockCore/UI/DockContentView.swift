@@ -495,8 +495,10 @@ public final class DockContentView: NSView, NSDraggingSource {
             }
 
         case .dockWave:
+            // Keep the glass bar width strictly constant while icons ripple smoothly in a wave inside it.
+            targetPillWidth = restingPillWidth
             if let hx = hoverX, !itemViews.isEmpty {
-                let wave = MagnificationMath.computeRowLayout(
+                let wave = MagnificationMath.computeFixedWidthWaveLayout(
                     itemCount: itemViews.count,
                     baseSize: currentBaseIconSize,
                     spacing: iconSpacing,
@@ -505,14 +507,12 @@ public final class DockContentView: NSView, NSDraggingSource {
                     hoverX: hx,
                     containerCenterX: bounds.midX
                 )
-                targetPillWidth = min(bounds.width - 16, max(restingPillWidth, wave.totalContentWidth + pillHorizontalPadding * 2))
                 for (idx, tile) in itemViews.enumerated() where idx < restingLayout.items.count && idx < wave.items.count {
                     tile.targetScale = wave.items[idx].scale
                     tile.targetOffsetX = wave.items[idx].centerX - restingLayout.items[idx].centerX
                     tile.setDropHighlighted(dropHighlightAppIndex == idx)
                 }
             } else {
-                targetPillWidth = restingPillWidth
                 for (idx, tile) in itemViews.enumerated() {
                     tile.targetScale = 1.0
                     tile.targetOffsetX = 0

@@ -78,4 +78,37 @@ final class MagnificationTests: XCTestCase {
         XCTAssertEqual(hovered.items[2].scale, 1.4, accuracy: 0.01)
         XCTAssertEqual(resting.items[2].scale, 1.0, accuracy: 0.001)
     }
+
+    func testFixedWidthWavePreservesOuterBoundsAndCreatesLocalSeparation() {
+        let resting = MagnificationMath.computeFixedWidthWaveLayout(
+            itemCount: 6,
+            baseSize: 54,
+            spacing: 11,
+            maxScale: 1.45,
+            magnificationEnabled: true,
+            hoverX: nil,
+            containerCenterX: 400
+        )
+        let hoverTargetX = resting.items[2].centerX
+        let hovered = MagnificationMath.computeFixedWidthWaveLayout(
+            itemCount: 6,
+            baseSize: 54,
+            spacing: 11,
+            maxScale: 1.45,
+            magnificationEnabled: true,
+            hoverX: hoverTargetX,
+            containerCenterX: 400
+        )
+
+        // Bar width and outer icon anchors stay strictly fixed.
+        XCTAssertEqual(hovered.totalContentWidth, resting.totalContentWidth, accuracy: 0.001)
+        XCTAssertEqual(hovered.items.first!.centerX, resting.items.first!.centerX, accuracy: 0.001)
+        XCTAssertEqual(hovered.items.last!.centerX, resting.items.last!.centerX, accuracy: 0.001)
+
+        // Neighbors immediately adjacent to the hovered icon push apart wider than resting stride.
+        let restStride = resting.items[3].centerX - resting.items[2].centerX
+        let waveStride = hovered.items[3].centerX - hovered.items[2].centerX
+        XCTAssertGreaterThan(waveStride, restStride)
+        XCTAssertEqual(hovered.items[2].scale, 1.45, accuracy: 0.01)
+    }
 }
