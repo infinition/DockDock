@@ -135,8 +135,8 @@ public final class DockController: DockContentViewDelegate {
         }
         gestureEngine.onSelectBackgroundApp = { [weak self] delta in
             guard let self else { return }
+            guard self.selectBackgroundApp(by: delta) else { return }
             self.triggerGestureHaptic()
-            self.selectBackgroundApp(by: delta)
         }
         gestureEngine.onConfirmBackgroundApp = { [weak self] in
             guard let self else { return }
@@ -419,8 +419,9 @@ public final class DockController: DockContentViewDelegate {
         )
     }
 
-    private func selectBackgroundApp(by delta: Int) {
-        guard isBackgroundAppPickerActive, !backgroundApps.isEmpty else { return }
+    @discardableResult
+    private func selectBackgroundApp(by delta: Int) -> Bool {
+        guard isBackgroundAppPickerActive, !backgroundApps.isEmpty else { return false }
         selectedBackgroundAppIndex = (selectedBackgroundAppIndex + delta + backgroundApps.count) % backgroundApps.count
         backgroundAppPicker?.update(
             application: backgroundApps[selectedBackgroundAppIndex],
@@ -429,6 +430,7 @@ public final class DockController: DockContentViewDelegate {
             count: backgroundApps.count,
             style: store.settings.backgroundAppPickerStyle
         )
+        return true
     }
 
     private func confirmSelectedBackgroundApp() {

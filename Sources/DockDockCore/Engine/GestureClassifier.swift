@@ -107,7 +107,7 @@ public final class GestureClassifier {
         isOverNativeDock: Bool,
         isOverCustomDock: Bool
     ) -> GestureAction? {
-        if sample.isMomentum {
+        if sample.isMomentum && !thresholds.backgroundAppPickerActive {
             return nil
         }
 
@@ -157,18 +157,17 @@ public final class GestureClassifier {
 
             if thresholds.backgroundAppPickerActive {
                 if absX > absY * 1.15 {
-                    guard sample.timestamp >= horizontalCooldownUntil, !horizontalLockedUntilGestureEnd else { return nil }
                     accumulatedHorizontal += horizontalStepSignal
-                    if abs(accumulatedHorizontal) >= thresholds.horizontalThreshold {
-                        let step = accumulatedHorizontal > 0 ? 1 : -1
-                        accumulatedHorizontal = 0
-                        horizontalCooldownUntil = sample.timestamp + horizontalCooldown
-                        horizontalLockedUntilGestureEnd = sample.hasPreciseDeltas
-                        return .selectBackgroundApp(delta: step)
+                    let threshold = max(1, thresholds.horizontalThreshold)
+                    if abs(accumulatedHorizontal) >= threshold {
+                        let direction = accumulatedHorizontal > 0 ? 1.0 : -1.0
+                        accumulatedHorizontal -= direction * threshold
+                        return .selectBackgroundApp(delta: Int(direction))
                     }
                     return nil
                 }
 
+                if sample.isMomentum { return nil }
                 guard absY >= absX else { return nil }
                 guard sample.timestamp >= verticalCooldownUntil, !verticalLockedUntilGestureEnd else { return nil }
                 if physicalUp > 0 {
