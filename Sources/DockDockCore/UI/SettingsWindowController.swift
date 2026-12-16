@@ -217,6 +217,12 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle(localizer.tr("settings.gestures.scroll_up_toggle_fullscreen"), isOn: $store.settings.scrollUpToggleFullscreenWhenFilled)
+                    .disabled(!store.settings.scrollUpAgainToFillWindow)
+                Text(localizer.tr("settings.gestures.scroll_up_toggle_fullscreen_hint"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
                 if store.settings.scrollUpAgainToFillWindow || store.settings.scrollDownToShowDesktop {
                     HStack(spacing: 8) {
                         Image(systemName: WindowFitter.isAccessibilityGranted ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")

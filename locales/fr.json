@@ -112,6 +112,8 @@
   "settings.gestures.scroll_down_show_desktop_hint": "Quand DockDock est masqué, scroller vers le bas sur le Dock macOS masque toutes les apps ouvertes et réduit les fenêtres Finder pour afficher le Bureau.",
   "settings.gestures.scroll_up_fill_window": "Scroller encore vers le haut quand DockDock est ouvert pour agrandir la fenêtre",
   "settings.gestures.scroll_up_fill_window_hint": "Agrandit la fenêtre active (Finder inclus) pour remplir l'écran (comme Fn+Ctrl+F, sans plein écran natif).",
+  "settings.gestures.scroll_up_toggle_fullscreen": "Basculer en plein écran natif (Fn+F) si déjà agrandie",
+  "settings.gestures.scroll_up_toggle_fullscreen_hint": "Si la fenêtre remplit déjà l'écran, un autre scroll haut la passe en plein écran natif (Fn+F), et un scroll haut depuis le plein écran la ramène en fenêtre agrandie (Fn+Ctrl+F).",
   "settings.gestures.accessibility_granted": "Permission Accessibilité accordée.",
   "settings.gestures.accessibility_missing": "Permission Accessibilité requise pour redimensionner les fenêtres et réduire celles du Finder.",
   "settings.gestures.open_accessibility": "Ouvrir les réglages Accessibilité",

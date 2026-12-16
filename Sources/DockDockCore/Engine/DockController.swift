@@ -283,10 +283,14 @@ public final class DockController: DockContentViewDelegate {
         }
     }
 
-    /// Expands the active user window to fill the screen visible frame (like Fn+Ctrl+F), then hides DockDock.
+    /// Expands the active user window to fill the screen visible frame (like Fn+Ctrl+F),
+    /// or toggles native Full Screen (Fn+F) when already filled if enabled, then hides DockDock.
     public func fillActiveWindow() {
-        let filled = WindowFitter.fillFrontmostWindow(fallbackApp: runningApps.lastExternalFrontmostApp)
-        if filled {
+        let handled = WindowFitter.fillOrToggleFullScreenFrontmostWindow(
+            fallbackApp: runningApps.lastExternalFrontmostApp,
+            allowFullscreenToggle: store.settings.scrollUpToggleFullscreenWhenFilled
+        )
+        if handled {
             hideDock()
         }
     }

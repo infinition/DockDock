@@ -20,6 +20,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
     public var scrollUpAgainToFillWindow: Bool
+    public var scrollUpToggleFullscreenWhenFilled: Bool
     public var hapticFeedbackEnabled: Bool
     public var hapticIntensity: HapticIntensity
     public var showDrawerBar: Bool
@@ -54,6 +55,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
         scrollUpAgainToFillWindow: Bool = true,
+        scrollUpToggleFullscreenWhenFilled: Bool = true,
         hapticFeedbackEnabled: Bool = true,
         hapticIntensity: HapticIntensity = .medium,
         showDrawerBar: Bool = false,
@@ -76,6 +78,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
         self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
+        self.scrollUpToggleFullscreenWhenFilled = scrollUpToggleFullscreenWhenFilled
         self.hapticFeedbackEnabled = hapticFeedbackEnabled
         self.hapticIntensity = hapticIntensity
         self.showDrawerBar = showDrawerBar
@@ -101,6 +104,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         case invertVerticalReveal
         case scrollDownToShowDesktop
         case scrollUpAgainToFillWindow
+        case scrollUpToggleFullscreenWhenFilled
         case hapticFeedbackEnabled
         case hapticIntensity
         case showDrawerBar
@@ -133,6 +137,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         invertVerticalReveal = try c.decodeIfPresent(Bool.self, forKey: .invertVerticalReveal) ?? defaults.invertVerticalReveal
         scrollDownToShowDesktop = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToShowDesktop) ?? defaults.scrollDownToShowDesktop
         scrollUpAgainToFillWindow = try c.decodeIfPresent(Bool.self, forKey: .scrollUpAgainToFillWindow) ?? defaults.scrollUpAgainToFillWindow
+        scrollUpToggleFullscreenWhenFilled = try c.decodeIfPresent(Bool.self, forKey: .scrollUpToggleFullscreenWhenFilled) ?? defaults.scrollUpToggleFullscreenWhenFilled
         hapticFeedbackEnabled = try c.decodeIfPresent(Bool.self, forKey: .hapticFeedbackEnabled) ?? defaults.hapticFeedbackEnabled
         hapticIntensity = try c.decodeIfPresent(HapticIntensity.self, forKey: .hapticIntensity) ?? defaults.hapticIntensity
         showDrawerBar = try c.decodeIfPresent(Bool.self, forKey: .showDrawerBar) ?? defaults.showDrawerBar
@@ -158,6 +163,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         try c.encode(invertVerticalReveal, forKey: .invertVerticalReveal)
         try c.encode(scrollDownToShowDesktop, forKey: .scrollDownToShowDesktop)
         try c.encode(scrollUpAgainToFillWindow, forKey: .scrollUpAgainToFillWindow)
+        try c.encode(scrollUpToggleFullscreenWhenFilled, forKey: .scrollUpToggleFullscreenWhenFilled)
         try c.encode(hapticFeedbackEnabled, forKey: .hapticFeedbackEnabled)
         try c.encode(hapticIntensity, forKey: .hapticIntensity)
         try c.encode(showDrawerBar, forKey: .showDrawerBar)

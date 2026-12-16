@@ -2,6 +2,12 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+public enum WindowFillTransition: Sendable, Equatable {
+    case fill
+    case enterFullScreen
+    case exitFullScreenToFill
+}
+
 @MainActor
 public enum WindowFitter {
     public static var isAccessibilityGranted: Bool {
@@ -19,10 +25,46 @@ public enum WindowFitter {
         }
     }
 
-    /// Expands the active application's focused standard window (including Finder file browser windows)
-    /// to fill the screen's visible frame (matching macOS Fn+Ctrl+F Fill without native Full Screen).
+    /// Pure state transition helper deciding whether to Fill (Fn+Ctrl+F), enter Full Screen (Fn+F),
+    /// or exit Full Screen back to Fill.
+    public nonisolated static func nextTransition(
+        isFullScreen: Bool,
+        isAlreadyFilled: Bool,
+        allowFullscreenToggle: Bool
+    ) -> WindowFillTransition {
+        if allowFullscreenToggle {
+            if isFullScreen {
+                return .exitFullScreenToFill
+            }
+            if isAlreadyFilled {
+                return .enterFullScreen
+            }
+        }
+        return .fill
+    }
+
+    /// Pure geometry check determining whether a window already fills the screen's visible frame
+    /// (allowing tolerance for macOS tiling margins and character-grid apps like Terminal).
+    public nonisolated static func isFrameFilled(
+        windowFrame: CGRect,
+        visibleFrame: CGRect,
+        tolerance: CGFloat = 28
+    ) -> Bool {
+        abs(windowFrame.width - visibleFrame.width) <= tolerance
+            && abs(windowFrame.height - visibleFrame.height) <= tolerance
+            && abs(windowFrame.minX - visibleFrame.minX) <= tolerance
+            && abs(windowFrame.minY - visibleFrame.minY) <= tolerance
+    }
+
+    /// Expands the active application's focused standard window (including Finder file browser windows):
+    /// - Normal window -> Fill visible frame (like Fn+Ctrl+F).
+    /// - Already filled window (when `allowFullscreenToggle` is true) -> Native Full Screen (like Fn+F).
+    /// - Native Full Screen window (when `allowFullscreenToggle` is true) -> Exit Full Screen and return to Fill.
     @discardableResult
-    public static func fillFrontmostWindow(fallbackApp: NSRunningApplication? = nil) -> Bool {
+    public static func fillOrToggleFullScreenFrontmostWindow(
+        fallbackApp: NSRunningApplication? = nil,
+        allowFullscreenToggle: Bool = true
+    ) -> Bool {
         guard AXIsProcessTrusted() else {
             requestAccessibilityPrompt()
             return false
@@ -39,30 +81,52 @@ public enum WindowFitter {
         guard let app = targetApp else { return false }
 
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
-        guard let windowElement = bestResizableStandardWindow(of: appElement) else {
+        guard let windowElement = bestTargetStandardWindow(of: appElement) else {
             return false
         }
 
-        let targetScreen = screen(for: windowElement) ?? NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+        let currentFrame = appKitFrame(of: windowElement)
+        let targetScreen = screen(forAppKitFrame: currentFrame) ?? NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
         let visible = targetScreen.visibleFrame
-        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? targetScreen.frame.maxY
 
-        // Convert AppKit bottom-left visibleFrame into AX top-left coordinates.
-        var targetPos = CGPoint(x: round(visible.minX), y: round(primaryMaxY - visible.maxY))
-        var targetSize = CGSize(width: round(visible.width), height: round(visible.height))
+        let fullScreen = isFullScreen(windowElement)
+        let alreadyFilled = currentFrame.map { isFrameFilled(windowFrame: $0, visibleFrame: visible) } ?? false
 
-        // Set position, then size, then position again so constrained windows align flush.
-        if let posVal = AXValueCreate(.cgPoint, &targetPos) {
-            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
-        }
-        if let sizeVal = AXValueCreate(.cgSize, &targetSize) {
-            AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
-        }
-        if let posVal = AXValueCreate(.cgPoint, &targetPos) {
-            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
-        }
+        let transition = nextTransition(
+            isFullScreen: fullScreen,
+            isAlreadyFilled: alreadyFilled,
+            allowFullscreenToggle: allowFullscreenToggle
+        )
 
-        return true
+        switch transition {
+        case .fill:
+            if fullScreen {
+                // If toggle is disabled while in Full Screen, leave native Full Screen untouched.
+                return false
+            }
+            applyFillFrame(windowElement, visibleFrame: visible, on: targetScreen)
+            return true
+
+        case .enterFullScreen:
+            return setFullScreen(windowElement, enabled: true)
+
+        case .exitFullScreenToFill:
+            let exited = setFullScreen(windowElement, enabled: false)
+            if exited {
+                // After macOS finishes the native Full Screen Space exit animation, fit cleanly to visibleFrame.
+                let pid = app.processIdentifier
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.80) {
+                    Task { @MainActor in
+                        let refreshedApp = AXUIElementCreateApplication(pid)
+                        guard let refreshedWindow = bestTargetStandardWindow(of: refreshedApp) else { return }
+                        let frameAfter = appKitFrame(of: refreshedWindow)
+                        let scr = screen(forAppKitFrame: frameAfter) ?? targetScreen
+                        applyFillFrame(refreshedWindow, visibleFrame: scr.visibleFrame, on: scr)
+                    }
+                }
+            }
+            return exited
+        }
     }
 
     /// Minimizes all open standard browser windows belonging to Finder (skipping the Desktop surface).
@@ -117,12 +181,53 @@ public enum WindowFitter {
         return false
     }
 
-    private static func bestResizableStandardWindow(of appElement: AXUIElement) -> AXUIElement? {
+    private static func applyFillFrame(_ windowElement: AXUIElement, visibleFrame: CGRect, on screen: NSScreen) {
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? screen.frame.maxY
+        var targetPos = CGPoint(x: round(visibleFrame.minX), y: round(primaryMaxY - visibleFrame.maxY))
+        var targetSize = CGSize(width: round(visibleFrame.width), height: round(visibleFrame.height))
+
+        if let posVal = AXValueCreate(.cgPoint, &targetPos) {
+            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
+        }
+        if let sizeVal = AXValueCreate(.cgSize, &targetSize) {
+            AXUIElementSetAttributeValue(windowElement, kAXSizeAttribute as CFString, sizeVal)
+        }
+        if let posVal = AXValueCreate(.cgPoint, &targetPos) {
+            AXUIElementSetAttributeValue(windowElement, kAXPositionAttribute as CFString, posVal)
+        }
+    }
+
+    private static func isFullScreen(_ element: AXUIElement) -> Bool {
+        var fsRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, "AXFullScreen" as CFString, &fsRef) == .success,
+           let num = fsRef as? NSNumber {
+            return num.boolValue
+        }
+        return false
+    }
+
+    @discardableResult
+    private static func setFullScreen(_ element: AXUIElement, enabled: Bool) -> Bool {
+        let value: CFBoolean = enabled ? kCFBooleanTrue : kCFBooleanFalse
+        if AXUIElementSetAttributeValue(element, "AXFullScreen" as CFString, value) == .success {
+            return true
+        }
+        // Fallback: press the window's native Full Screen button if direct AXFullScreen write is restricted.
+        var btnRef: CFTypeRef?
+        if AXUIElementCopyAttributeValue(element, kAXFullScreenButtonAttribute as CFString, &btnRef) == .success,
+           let ref = btnRef {
+            let btn = ref as! AXUIElement
+            return AXUIElementPerformAction(btn, kAXPressAction as CFString) == .success
+        }
+        return false
+    }
+
+    private static func bestTargetStandardWindow(of appElement: AXUIElement) -> AXUIElement? {
         var focusedRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
            let ref = focusedRef {
             let win = ref as! AXUIElement
-            if isResizableStandardWindow(win) {
+            if isActionableStandardWindow(win) {
                 return win
             }
         }
@@ -131,7 +236,7 @@ public enum WindowFitter {
         if AXUIElementCopyAttributeValue(appElement, kAXMainWindowAttribute as CFString, &mainRef) == .success,
            let ref = mainRef {
             let win = ref as! AXUIElement
-            if isResizableStandardWindow(win) {
+            if isActionableStandardWindow(win) {
                 return win
             }
         }
@@ -139,11 +244,10 @@ public enum WindowFitter {
         var windowsRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsRef) == .success,
            let windows = windowsRef as? [AXUIElement] {
-            if let match = windows.first(where: { isResizableStandardWindow($0) }) {
+            if let match = windows.first(where: { isActionableStandardWindow($0) }) {
                 return match
             }
-            // Fallback for apps with custom non-standard document subroles that still expose settable size.
-            if let fallback = windows.first(where: { isWindowWithSettableSize($0) }) {
+            if let fallback = windows.first(where: { isWindowWithSettableSizeOrFullScreen($0) }) {
                 return fallback
             }
         }
@@ -175,23 +279,26 @@ public enum WindowFitter {
         return false
     }
 
-    private static func isWindowWithSettableSize(_ element: AXUIElement) -> Bool {
+    private static func isWindowWithSettableSizeOrFullScreen(_ element: AXUIElement) -> Bool {
         var roleRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
               (roleRef as? String) == (kAXWindowRole as String),
               !isMinimized(element) else {
             return false
         }
+        if isFullScreen(element) {
+            return true
+        }
         var sizeSettable: DarwinBoolean = false
         return AXUIElementIsAttributeSettable(element, kAXSizeAttribute as CFString, &sizeSettable) == .success
             && sizeSettable.boolValue
     }
 
-    private static func isResizableStandardWindow(_ element: AXUIElement) -> Bool {
-        isStandardWindow(element) && isWindowWithSettableSize(element)
+    private static func isActionableStandardWindow(_ element: AXUIElement) -> Bool {
+        isStandardWindow(element) && isWindowWithSettableSizeOrFullScreen(element)
     }
 
-    private static func screen(for windowElement: AXUIElement) -> NSScreen? {
+    private static func appKitFrame(of windowElement: AXUIElement) -> CGRect? {
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         guard AXUIElementCopyAttributeValue(windowElement, kAXPositionAttribute as CFString, &posRef) == .success,
@@ -211,10 +318,17 @@ public enum WindowFitter {
         }
 
         let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? (NSScreen.main?.frame.maxY ?? 0)
-        let centerAppKit = CGPoint(
-            x: axPos.x + axSize.width / 2,
-            y: primaryMaxY - (axPos.y + axSize.height / 2)
+        return CGRect(
+            x: axPos.x,
+            y: primaryMaxY - axPos.y - axSize.height,
+            width: axSize.width,
+            height: axSize.height
         )
-        return NSScreen.screens.first { $0.frame.contains(centerAppKit) }
+    }
+
+    private static func screen(forAppKitFrame frame: CGRect?) -> NSScreen? {
+        guard let frame else { return nil }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return NSScreen.screens.first { $0.frame.contains(center) }
     }
 }
