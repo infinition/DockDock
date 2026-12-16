@@ -654,8 +654,11 @@ public final class DockContentView: NSView, NSDraggingSource {
             drawerBarContainer.isHidden = true
             return
         }
-        let shouldHideForTooltip = hoveredIndex != nil && !isDragInProgress
-        drawerBarContainer.alphaValue = shouldHideForTooltip ? 0.0 : 1.0
+        let shouldHideWhilePointerIsOnDock = hoverX != nil && !isDragInProgress
+        let targetAlpha: CGFloat = shouldHideWhilePointerIsOnDock ? 0.0 : 1.0
+        if drawerBarContainer.alphaValue != targetAlpha {
+            drawerBarContainer.alphaValue = targetAlpha
+        }
     }
 
     private func updateTooltipVisibility() {
@@ -739,10 +742,10 @@ public final class DockContentView: NSView, NSDraggingSource {
             updateZoomTargets()
             if hoverIndexChanged {
                 updateTooltipVisibility()
-                updateDrawerBarVisibility()
             } else {
                 updateTooltipPosition()
             }
+            updateDrawerBarVisibility()
         } else if hoverX != nil || hoveredIndex != nil {
             hoverX = nil
             hoveredIndex = nil
