@@ -20,6 +20,13 @@ public final class DockController: DockContentViewDelegate {
     private var isModalDialogOpen = false
     private var activeScreen: NSScreen?
 
+    private struct DesktopRestoreSnapshot {
+        let hiddenAppPIDs: [pid_t]
+        let previousFrontmostPID: pid_t?
+        let minimizedFinderWindows: [AXUIElement]
+    }
+    private var desktopRestoreSnapshot: DesktopRestoreSnapshot?
+
     public init(store: DockStore = DockStore(), localizer: Localizer = .shared) {
         self.store = store
         self.localizer = localizer
@@ -259,27 +266,79 @@ public final class DockController: DockContentViewDelegate {
         refreshPanelContentsAndGeometry(slideDirection: delta > 0 ? 1 : -1)
     }
 
-    /// Hides all visible regular applications and minimizes open Finder browser windows to reveal the Desktop.
+    /// Toggles Show Desktop:
+    /// - If any regular app or Finder browser window is visible -> hides all apps and minimizes Finder windows,
+    ///   saving a snapshot of what was hidden.
+    /// - If Desktop is already clear and a snapshot exists -> restores all previously hidden apps & Finder windows.
     public func showDesktopByHidingApps() {
         let regularApps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
         let finder = regularApps.first { $0.bundleIdentifier == "com.apple.finder" }
-
-        // Ensure Finder is briefly unhidden so macOS allows hiding the last visible third-party app.
-        if let finder, finder.isHidden {
-            finder.unhide()
+        let visibleNonFinderApps = regularApps.filter {
+            $0.bundleIdentifier != "com.apple.finder" && !$0.isHidden
         }
+        let hasVisibleFinderWindows = WindowFitter.finderHasVisibleNormalWindows()
+        let hasAnythingVisible = !visibleNonFinderApps.isEmpty || hasVisibleFinderWindows
 
-        for app in regularApps where app.bundleIdentifier != "com.apple.finder" {
-            if !app.isHidden {
-                app.hide()
+        let decision = WindowFitter.decideDesktopToggleAction(
+            hasVisibleAppsOrFinderWindows: hasAnythingVisible,
+            hasSavedSnapshot: desktopRestoreSnapshot != nil
+        )
+
+        switch decision {
+        case .restoreSaved:
+            guard let snapshot = desktopRestoreSnapshot else { return }
+            desktopRestoreSnapshot = nil
+
+            for pid in snapshot.hiddenAppPIDs {
+                if let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated {
+                    app.unhide()
+                }
             }
-        }
+            WindowFitter.restoreMinimizedFinderWindows(snapshot.minimizedFinderWindows)
 
-        // macOS refuses NSRunningApplication.hide() on Finder when it is the sole remaining regular app,
-        // so minimize Finder's standard file browser windows via Accessibility to leave only the Desktop.
-        let hadFinderWindows = WindowFitter.finderHasVisibleNormalWindows()
-        if !WindowFitter.minimizeFinderWindows(promptIfUntrusted: hadFinderWindows), let finder {
-            finder.hide()
+            if let frontPID = snapshot.previousFrontmostPID,
+               let frontApp = NSRunningApplication(processIdentifier: frontPID),
+               !frontApp.isTerminated {
+                frontApp.activate()
+            }
+
+        case .hideAll:
+            let frontPID: pid_t?
+            if let front = NSWorkspace.shared.frontmostApplication,
+               front.bundleIdentifier != Bundle.main.bundleIdentifier {
+                frontPID = front.processIdentifier
+            } else {
+                frontPID = runningApps.lastExternalFrontmostApp?.processIdentifier
+            }
+
+            // Ensure Finder is briefly unhidden so macOS allows hiding the last visible third-party app.
+            if let finder, finder.isHidden {
+                finder.unhide()
+            }
+
+            var hiddenPIDs: [pid_t] = []
+            for app in visibleNonFinderApps {
+                if app.hide() {
+                    hiddenPIDs.append(app.processIdentifier)
+                }
+            }
+
+            let minimizedFinder = WindowFitter.minimizeFinderWindows(promptIfUntrusted: hasVisibleFinderWindows)
+            if minimizedFinder == nil, let finder {
+                finder.hide()
+            }
+
+            let savedFinderWindows = minimizedFinder ?? []
+            if !hiddenPIDs.isEmpty || !savedFinderWindows.isEmpty {
+                desktopRestoreSnapshot = DesktopRestoreSnapshot(
+                    hiddenAppPIDs: hiddenPIDs,
+                    previousFrontmostPID: frontPID,
+                    minimizedFinderWindows: savedFinderWindows
+                )
+            }
+
+        case .none:
+            break
         }
     }
 

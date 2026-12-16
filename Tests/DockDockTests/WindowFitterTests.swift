@@ -56,4 +56,28 @@ final class WindowFitterTests: XCTestCase {
             .fill
         )
     }
+
+    func testDesktopToggleDecision() {
+        // Any visible window -> hide all (even if a stale snapshot existed)
+        XCTAssertEqual(
+            WindowFitter.decideDesktopToggleAction(hasVisibleAppsOrFinderWindows: true, hasSavedSnapshot: false),
+            .hideAll
+        )
+        XCTAssertEqual(
+            WindowFitter.decideDesktopToggleAction(hasVisibleAppsOrFinderWindows: true, hasSavedSnapshot: true),
+            .hideAll
+        )
+
+        // Desktop clear + snapshot saved -> restore saved apps and Finder windows
+        XCTAssertEqual(
+            WindowFitter.decideDesktopToggleAction(hasVisibleAppsOrFinderWindows: false, hasSavedSnapshot: true),
+            .restoreSaved
+        )
+
+        // Desktop clear + nothing saved -> no-op
+        XCTAssertEqual(
+            WindowFitter.decideDesktopToggleAction(hasVisibleAppsOrFinderWindows: false, hasSavedSnapshot: false),
+            .none
+        )
+    }
 }

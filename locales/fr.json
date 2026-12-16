@@ -109,7 +109,7 @@
   "settings.gestures.haptic_medium": "Moyen",
   "settings.gestures.haptic_strong": "Fort",
   "settings.gestures.scroll_down_show_desktop": "Scroller vers le bas sur le Dock macOS pour afficher le Bureau",
-  "settings.gestures.scroll_down_show_desktop_hint": "Quand DockDock est masqué, scroller vers le bas sur le Dock macOS masque toutes les apps ouvertes et réduit les fenêtres Finder pour afficher le Bureau.",
+  "settings.gestures.scroll_down_show_desktop_hint": "Quand DockDock est masqué, scroller vers le bas sur le Dock macOS masque toutes les apps ouvertes et réduit les fenêtres Finder pour afficher le Bureau. Un second scroll bas les restaure.",
   "settings.gestures.scroll_up_fill_window": "Scroller encore vers le haut quand DockDock est ouvert pour agrandir la fenêtre",
   "settings.gestures.scroll_up_fill_window_hint": "Agrandit la fenêtre active (Finder inclus) pour remplir l'écran (comme Fn+Ctrl+F, sans plein écran natif).",
   "settings.gestures.scroll_up_toggle_fullscreen": "Basculer en plein écran natif (Fn+F) si déjà agrandie",
