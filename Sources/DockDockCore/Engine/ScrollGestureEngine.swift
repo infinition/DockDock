@@ -5,6 +5,7 @@ import Foundation
 public final class ScrollGestureEngine {
     public var isDockVisibleProvider: () -> Bool = { false }
     public var customDockFrameProvider: () -> CGRect? = { nil }
+    public var backgroundAppPickerFrameProvider: () -> CGRect? = { nil }
     public var activePopoverFrameProvider: () -> CGRect? = { nil }
     public var isInteractionActiveProvider: () -> Bool = { false }
     public var thresholdsProvider: () -> GestureThresholds = { GestureThresholds() }
@@ -73,6 +74,15 @@ public final class ScrollGestureEngine {
                 self.dispatch(pickerActive ? .selectBackgroundApp(delta: 1) : .switchDrawer(delta: 1))
                 return nil
             case 126 where pickerActive: // Up arrow
+                self.dispatch(.confirmBackgroundApp)
+                return nil
+            case 125 where pickerActive: // Down arrow
+                self.dispatch(.confirmBackgroundApp)
+                return nil
+            case 36 where pickerActive: // Return
+                self.dispatch(.confirmBackgroundApp)
+                return nil
+            case 76 where pickerActive: // Keypad Enter
                 self.dispatch(.confirmBackgroundApp)
                 return nil
             default:
@@ -220,7 +230,10 @@ public final class ScrollGestureEngine {
 
         let screen = NativeDockGeometry.screen(containing: mouse)
         let metrics = NativeDockGeometry.metrics(for: screen)
-        let isOverNativeDock = metrics.scrollTriggerZone.contains(mouse)
+        let thresholds = thresholdsProvider()
+        let isOverPicker = thresholds.backgroundAppPickerActive
+            && (backgroundAppPickerFrameProvider()?.contains(mouse) ?? false)
+        let isOverNativeDock = metrics.scrollTriggerZone.contains(mouse) || isOverPicker
         let isDockVisible = isDockVisibleProvider()
         let isOverCustomDock = isDockVisible && (customDockFrameProvider()?.insetBy(dx: -16, dy: -16).contains(mouse) ?? false)
 
@@ -250,12 +263,12 @@ public final class ScrollGestureEngine {
 
         guard let action = classifier.process(
             sample: sample,
-            thresholds: thresholdsProvider(),
+            thresholds: thresholds,
             isDockVisible: isDockVisible,
             isOverNativeDock: isOverNativeDock,
             isOverCustomDock: isOverCustomDock
         ) else {
-            return isOverCustomDock || (thresholdsProvider().backgroundAppPickerActive && isOverNativeDock)
+            return isOverCustomDock || (thresholds.backgroundAppPickerActive && isOverNativeDock)
         }
 
         dispatch(action, screen: screen)

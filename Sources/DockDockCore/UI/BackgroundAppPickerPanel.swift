@@ -5,8 +5,13 @@ import Foundation
 private final class BackgroundAppPickerIcon: NSView {
     private let backplate = NSView()
     private let iconView = NSImageView()
+    private let clickButton = NSButton()
+    private let appIndex: Int
+    private let onClick: (Int) -> Void
 
-    init(application: NSRunningApplication, selected: Bool) {
+    init(application: NSRunningApplication, appIndex: Int, selected: Bool, onClick: @escaping (Int) -> Void) {
+        self.appIndex = appIndex
+        self.onClick = onClick
         super.init(frame: NSRect(x: 0, y: 0, width: 64, height: 66))
         wantsLayer = true
         layer?.masksToBounds = false
@@ -32,13 +37,28 @@ private final class BackgroundAppPickerIcon: NSView {
             width: iconSize,
             height: iconSize
         )
-        iconView.toolTip = application.localizedName ?? application.bundleIdentifier
+        let name = application.localizedName ?? application.bundleIdentifier
+        iconView.toolTip = name
         iconView.setAccessibilityLabel(application.localizedName ?? application.bundleIdentifier ?? "App")
         addSubview(iconView)
+
+        clickButton.frame = bounds
+        clickButton.autoresizingMask = [.width, .height]
+        clickButton.isBordered = false
+        clickButton.title = ""
+        clickButton.toolTip = name
+        clickButton.setAccessibilityLabel(name ?? "App")
+        clickButton.target = self
+        clickButton.action = #selector(handleClick)
+        addSubview(clickButton)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    @objc private func handleClick() {
+        onClick(appIndex)
     }
 }
 
@@ -49,8 +69,9 @@ public final class BackgroundAppPickerPanel: NSPanel {
     private let cardName = NSTextField(labelWithString: "")
     private let cardCount = NSTextField(labelWithString: "")
     private let cardHint = NSTextField(labelWithString: "")
-    private let leftChevron = NSImageView()
-    private let rightChevron = NSImageView()
+    private let leftChevron = NSButton()
+    private let rightChevron = NSButton()
+    private let cardClickButton = NSButton()
     private let listViewport = NSView()
     private let listName = NSTextField(labelWithString: "")
     private let listCount = NSTextField(labelWithString: "")
@@ -60,6 +81,9 @@ public final class BackgroundAppPickerPanel: NSPanel {
     private var currentStyle: BackgroundAppPickerStyle = .focusedCard
     private var currentApplications: [NSRunningApplication] = []
     private var currentIndex = 0
+
+    public var onSelectApplication: ((Int) -> Void)?
+    public var onConfirmSelection: (() -> Void)?
 
     public init(localizer: Localizer) {
         self.localizer = localizer
@@ -78,7 +102,7 @@ public final class BackgroundAppPickerPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         hidesOnDeactivate = false
-        ignoresMouseEvents = true
+        ignoresMouseEvents = false
 
         buildContent()
     }
@@ -162,13 +186,23 @@ public final class BackgroundAppPickerPanel: NSPanel {
         content.addSubview(cardCount)
         content.addSubview(cardHint)
 
+        cardClickButton.isBordered = false
+        cardClickButton.title = ""
+        cardClickButton.target = self
+        cardClickButton.action = #selector(confirmCardSelection)
+        content.addSubview(cardClickButton)
+
         leftChevron.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
         rightChevron.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
         for chevron in [leftChevron, rightChevron] {
+            chevron.isBordered = false
+            chevron.title = ""
             chevron.contentTintColor = .secondaryLabelColor
-            chevron.imageScaling = .scaleProportionallyDown
+            chevron.target = self
             content.addSubview(chevron)
         }
+        leftChevron.action = #selector(selectPreviousApplication)
+        rightChevron.action = #selector(selectNextApplication)
 
         listViewport.wantsLayer = true
         listViewport.layer?.masksToBounds = true
@@ -202,6 +236,8 @@ public final class BackgroundAppPickerPanel: NSPanel {
         cardName.stringValue = name
         cardCount.stringValue = position
         cardHint.stringValue = localizer.tr("background_picker.hint")
+        cardClickButton.toolTip = localizer.tr("background_picker.open_selected_app")
+        cardClickButton.setAccessibilityLabel(name)
         listName.stringValue = name
         listCount.stringValue = position
         listHint.stringValue = localizer.tr("background_picker.hint")
@@ -221,7 +257,19 @@ public final class BackgroundAppPickerPanel: NSPanel {
         for position in 0..<visibleCount {
             let offset = firstOffset + position
             let appIndex = (currentIndex + offset + currentApplications.count) % currentApplications.count
-            let item = BackgroundAppPickerIcon(application: currentApplications[appIndex], selected: appIndex == currentIndex)
+            let item = BackgroundAppPickerIcon(
+                application: currentApplications[appIndex],
+                appIndex: appIndex,
+                selected: appIndex == currentIndex,
+                onClick: { [weak self] index in
+                    guard let self else { return }
+                    if index == self.currentIndex {
+                        self.onConfirmSelection?()
+                    } else {
+                        self.onSelectApplication?(index)
+                    }
+                }
+            )
             item.frame.origin.x = leadingInset + CGFloat(position) * itemWidth + 2
             listViewport.addSubview(item)
         }
@@ -234,7 +282,7 @@ public final class BackgroundAppPickerPanel: NSPanel {
         glass.frame = content.bounds
 
         let isList = currentStyle == .horizontalBar
-        [cardIcon, cardName, cardCount, cardHint, leftChevron, rightChevron].forEach { $0.isHidden = isList }
+        [cardIcon, cardName, cardCount, cardHint, cardClickButton, leftChevron, rightChevron].forEach { $0.isHidden = isList }
         [listViewport, listName, listCount, listHint].forEach { $0.isHidden = !isList }
 
         if isList {
@@ -250,6 +298,21 @@ public final class BackgroundAppPickerPanel: NSPanel {
             cardCount.frame = NSRect(x: 118, y: 43, width: width - 152, height: 14)
             cardHint.frame = NSRect(x: 118, y: 24, width: width - 152, height: 14)
             rightChevron.frame = NSRect(x: width - 38, y: 41, width: 14, height: 22)
+            cardClickButton.frame = NSRect(x: 48, y: 12, width: width - 96, height: height - 24)
         }
+    }
+
+    @objc private func selectPreviousApplication() {
+        guard !currentApplications.isEmpty else { return }
+        onSelectApplication?((currentIndex - 1 + currentApplications.count) % currentApplications.count)
+    }
+
+    @objc private func selectNextApplication() {
+        guard !currentApplications.isEmpty else { return }
+        onSelectApplication?((currentIndex + 1) % currentApplications.count)
+    }
+
+    @objc private func confirmCardSelection() {
+        onConfirmSelection?()
     }
 }

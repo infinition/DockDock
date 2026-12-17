@@ -83,6 +83,10 @@ public final class DockController: DockContentViewDelegate {
             let pillInScreen = self.panel.convertToScreen(pillInWindow)
             return pillInScreen.union(self.panel.frame)
         }
+        gestureEngine.backgroundAppPickerFrameProvider = { [weak self] in
+            guard self?.isBackgroundAppPickerActive == true else { return nil }
+            return self?.backgroundAppPicker?.frame
+        }
         gestureEngine.activePopoverFrameProvider = { [weak self] in
             self?.folderStack.panelFrame
         }
@@ -100,6 +104,7 @@ public final class DockController: DockContentViewDelegate {
                 invertVerticalReveal: s.invertVerticalReveal,
                 scrollDownToShowDesktop: s.scrollDownToShowDesktop,
                 scrollUpAgainToFillWindow: s.scrollUpAgainToFillWindow,
+                confirmBackgroundAppOnSwipeDown: s.confirmBackgroundAppOnSwipeDown,
                 backgroundAppPickerActive: self?.isBackgroundAppPickerActive ?? false
             )
         }
@@ -414,7 +419,14 @@ public final class DockController: DockContentViewDelegate {
             selectedBackgroundAppIndex = 0
         }
         if backgroundAppPicker == nil {
-            backgroundAppPicker = BackgroundAppPickerPanel(localizer: localizer)
+            let picker = BackgroundAppPickerPanel(localizer: localizer)
+            picker.onSelectApplication = { [weak self] index in
+                self?.selectBackgroundApp(at: index)
+            }
+            picker.onConfirmSelection = { [weak self] in
+                self?.confirmSelectedBackgroundApp()
+            }
+            backgroundAppPicker = picker
         }
         let screen = NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
         backgroundAppPicker?.show(
@@ -432,7 +444,13 @@ public final class DockController: DockContentViewDelegate {
     @discardableResult
     private func selectBackgroundApp(by delta: Int) -> Bool {
         guard isBackgroundAppPickerActive, !backgroundApps.isEmpty else { return false }
-        selectedBackgroundAppIndex = (selectedBackgroundAppIndex + delta + backgroundApps.count) % backgroundApps.count
+        selectBackgroundApp(at: (selectedBackgroundAppIndex + delta + backgroundApps.count) % backgroundApps.count)
+        return true
+    }
+
+    private func selectBackgroundApp(at index: Int) {
+        guard isBackgroundAppPickerActive, backgroundApps.indices.contains(index) else { return }
+        selectedBackgroundAppIndex = index
         backgroundAppPicker?.update(
             application: backgroundApps[selectedBackgroundAppIndex],
             applications: backgroundApps,
@@ -440,7 +458,6 @@ public final class DockController: DockContentViewDelegate {
             count: backgroundApps.count,
             style: store.settings.backgroundAppPickerStyle
         )
-        return true
     }
 
     private func confirmSelectedBackgroundApp() {

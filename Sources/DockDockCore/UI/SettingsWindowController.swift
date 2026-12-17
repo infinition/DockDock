@@ -228,6 +228,9 @@ struct SettingsRootView: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
+                Toggle(localizer.tr("settings.gestures.confirm_background_app_swipe_down"), isOn: $store.settings.confirmBackgroundAppOnSwipeDown)
+                    .disabled(!store.settings.scrollDownToShowDesktop || !store.settings.scrollDownToSelectBackgroundApp)
+
                 Picker(localizer.tr("settings.gestures.background_app_picker_style"), selection: $store.settings.backgroundAppPickerStyle) {
                     Text(localizer.tr("settings.gestures.background_app_picker_focused_card"))
                         .tag(BackgroundAppPickerStyle.focusedCard)

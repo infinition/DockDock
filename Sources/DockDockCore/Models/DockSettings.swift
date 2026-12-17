@@ -26,6 +26,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
     public var scrollDownToSelectBackgroundApp: Bool
+    public var confirmBackgroundAppOnSwipeDown: Bool
     public var backgroundAppPickerStyle: BackgroundAppPickerStyle
     public var scrollUpAgainToFillWindow: Bool
     public var scrollUpToggleFullscreenWhenFilled: Bool
@@ -64,6 +65,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
         scrollDownToSelectBackgroundApp: Bool = true,
+        confirmBackgroundAppOnSwipeDown: Bool = true,
         backgroundAppPickerStyle: BackgroundAppPickerStyle = .focusedCard,
         scrollUpAgainToFillWindow: Bool = true,
         scrollUpToggleFullscreenWhenFilled: Bool = true,
@@ -90,6 +92,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
         self.scrollDownToSelectBackgroundApp = scrollDownToSelectBackgroundApp
+        self.confirmBackgroundAppOnSwipeDown = confirmBackgroundAppOnSwipeDown
         self.backgroundAppPickerStyle = backgroundAppPickerStyle
         self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
         self.scrollUpToggleFullscreenWhenFilled = scrollUpToggleFullscreenWhenFilled
@@ -119,6 +122,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         case invertVerticalReveal
         case scrollDownToShowDesktop
         case scrollDownToSelectBackgroundApp
+        case confirmBackgroundAppOnSwipeDown
         case backgroundAppPickerStyle
         case scrollUpAgainToFillWindow
         case scrollUpToggleFullscreenWhenFilled
@@ -155,6 +159,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         invertVerticalReveal = try c.decodeIfPresent(Bool.self, forKey: .invertVerticalReveal) ?? defaults.invertVerticalReveal
         scrollDownToShowDesktop = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToShowDesktop) ?? defaults.scrollDownToShowDesktop
         scrollDownToSelectBackgroundApp = try c.decodeIfPresent(Bool.self, forKey: .scrollDownToSelectBackgroundApp) ?? defaults.scrollDownToSelectBackgroundApp
+        confirmBackgroundAppOnSwipeDown = try c.decodeIfPresent(Bool.self, forKey: .confirmBackgroundAppOnSwipeDown) ?? defaults.confirmBackgroundAppOnSwipeDown
         backgroundAppPickerStyle = try c.decodeIfPresent(BackgroundAppPickerStyle.self, forKey: .backgroundAppPickerStyle) ?? defaults.backgroundAppPickerStyle
         scrollUpAgainToFillWindow = try c.decodeIfPresent(Bool.self, forKey: .scrollUpAgainToFillWindow) ?? defaults.scrollUpAgainToFillWindow
         scrollUpToggleFullscreenWhenFilled = try c.decodeIfPresent(Bool.self, forKey: .scrollUpToggleFullscreenWhenFilled) ?? defaults.scrollUpToggleFullscreenWhenFilled
@@ -184,6 +189,7 @@ public struct DockSettings: Codable, Sendable, Equatable {
         try c.encode(invertVerticalReveal, forKey: .invertVerticalReveal)
         try c.encode(scrollDownToShowDesktop, forKey: .scrollDownToShowDesktop)
         try c.encode(scrollDownToSelectBackgroundApp, forKey: .scrollDownToSelectBackgroundApp)
+        try c.encode(confirmBackgroundAppOnSwipeDown, forKey: .confirmBackgroundAppOnSwipeDown)
         try c.encode(backgroundAppPickerStyle, forKey: .backgroundAppPickerStyle)
         try c.encode(scrollUpAgainToFillWindow, forKey: .scrollUpAgainToFillWindow)
         try c.encode(scrollUpToggleFullscreenWhenFilled, forKey: .scrollUpToggleFullscreenWhenFilled)

@@ -46,6 +46,7 @@ public struct GestureThresholds: Sendable, Equatable {
     public var invertVerticalReveal: Bool
     public var scrollDownToShowDesktop: Bool
     public var scrollUpAgainToFillWindow: Bool
+    public var confirmBackgroundAppOnSwipeDown: Bool
     public var backgroundAppPickerActive: Bool
 
     public init(
@@ -56,6 +57,7 @@ public struct GestureThresholds: Sendable, Equatable {
         invertVerticalReveal: Bool = false,
         scrollDownToShowDesktop: Bool = true,
         scrollUpAgainToFillWindow: Bool = true,
+        confirmBackgroundAppOnSwipeDown: Bool = true,
         backgroundAppPickerActive: Bool = false
     ) {
         self.verticalThreshold = verticalThreshold
@@ -65,6 +67,7 @@ public struct GestureThresholds: Sendable, Equatable {
         self.invertVerticalReveal = invertVerticalReveal
         self.scrollDownToShowDesktop = scrollDownToShowDesktop
         self.scrollUpAgainToFillWindow = scrollUpAgainToFillWindow
+        self.confirmBackgroundAppOnSwipeDown = confirmBackgroundAppOnSwipeDown
         self.backgroundAppPickerActive = backgroundAppPickerActive
     }
 }
@@ -179,6 +182,16 @@ public final class GestureClassifier {
                     let confirmationThreshold = max(40, thresholds.verticalThreshold)
                     if accumulatedUp >= confirmationThreshold {
                         accumulatedUp = 0
+                        verticalCooldownUntil = sample.timestamp + desktopCooldown
+                        verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
+                        return .confirmBackgroundApp
+                    }
+                } else if physicalUp < 0, thresholds.confirmBackgroundAppOnSwipeDown {
+                    accumulatedUp = 0
+                    accumulatedDown += -physicalUp
+                    let confirmationThreshold = max(40, thresholds.verticalThreshold)
+                    if accumulatedDown >= confirmationThreshold {
+                        accumulatedDown = 0
                         verticalCooldownUntil = sample.timestamp + desktopCooldown
                         verticalLockedUntilGestureEnd = sample.hasPreciseDeltas
                         return .confirmBackgroundApp
