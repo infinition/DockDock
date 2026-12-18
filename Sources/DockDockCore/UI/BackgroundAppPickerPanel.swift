@@ -97,7 +97,7 @@ public final class BackgroundAppPickerPanel: NSPanel {
         isFloatingPanel = true
         becomesKeyOnlyIfNeeded = true
         level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.floatingWindow)) + 4)
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false
@@ -145,6 +145,7 @@ public final class BackgroundAppPickerPanel: NSPanel {
         layoutContent()
         alphaValue = 0
         orderFrontRegardless()
+        OverlaySpaceManager.shared.attach(self)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.16
             self.animator().alphaValue = 1
@@ -165,7 +166,14 @@ public final class BackgroundAppPickerPanel: NSPanel {
         layoutContent()
     }
 
+    public func reassertVisibilityAfterSpaceChange() {
+        guard isVisible else { return }
+        orderFrontRegardless()
+        OverlaySpaceManager.shared.attach(self)
+    }
+
     public func dismissPicker() {
+        OverlaySpaceManager.shared.detach(self)
         orderOut(nil)
     }
 

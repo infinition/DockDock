@@ -19,6 +19,8 @@ public final class DockController: DockContentViewDelegate {
     private var selectedBackgroundAppIndex = 0
 
     private var cancellables = Set<AnyCancellable>()
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var appObservers: [NSObjectProtocol] = []
     private var isDockVisible = false
     private var isModalDialogOpen = false
     private var activeScreen: NSScreen?
@@ -57,12 +59,22 @@ public final class DockController: DockContentViewDelegate {
     }
 
     public func stop() {
+        for token in workspaceObservers {
+            NSWorkspace.shared.notificationCenter.removeObserver(token)
+        }
+        workspaceObservers.removeAll()
+        for token in appObservers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        appObservers.removeAll()
         folderStack.dismiss()
         backgroundAppPicker?.dismissPicker()
         gestureEngine.stop()
         runningApps.stop()
         store.stopCloudWatcher()
+        OverlaySpaceManager.shared.detach(panel)
         panel.orderOut(nil)
+        OverlaySpaceManager.shared.release()
     }
 
     private func wireCallbacks() {
@@ -213,6 +225,69 @@ public final class DockController: DockContentViewDelegate {
                 }
             }
             .store(in: &cancellables)
+
+        let spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleActiveSpaceDidChange()
+            }
+        }
+        workspaceObservers.append(spaceObserver)
+
+        let screenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in
+                self?.handleScreenParametersDidChange()
+            }
+        }
+        appObservers.append(screenObserver)
+    }
+
+    private func resolvedActiveScreen() -> NSScreen {
+        if let activeScreen, NSScreen.screens.contains(where: { $0 === activeScreen }) {
+            return activeScreen
+        }
+        return NativeDockGeometry.screen(containing: NSEvent.mouseLocation)
+    }
+
+    private func handleActiveSpaceDidChange() {
+        gestureEngine.resetGestureState()
+
+        if isDockVisible {
+            let screen = resolvedActiveScreen()
+            activeScreen = screen
+            let metrics = NativeDockGeometry.metrics(for: screen)
+            let targetFrame = computeShownFrame(metrics: metrics)
+            panel.setFrame(targetFrame, display: true)
+            panel.alphaValue = 1.0
+            panel.orderFrontRegardless()
+            OverlaySpaceManager.shared.attach(panel)
+            gestureEngine.notifyVisibilityChanged(visible: true, screen: screen)
+        }
+
+        if folderStack.isVisible {
+            folderStack.reassertVisibilityAfterSpaceChange()
+        }
+
+        if isBackgroundAppPickerActive {
+            backgroundAppPicker?.reassertVisibilityAfterSpaceChange()
+        }
+    }
+
+    private func handleScreenParametersDidChange() {
+        guard isDockVisible else { return }
+        let screen = resolvedActiveScreen()
+        activeScreen = screen
+        let metrics = NativeDockGeometry.metrics(for: screen)
+        let targetFrame = computeShownFrame(metrics: metrics)
+        panel.setFrame(targetFrame, display: true)
+        OverlaySpaceManager.shared.attach(panel)
     }
 
     // MARK: - Show / Hide / Drawer Switching
@@ -224,6 +299,8 @@ public final class DockController: DockContentViewDelegate {
 
         if isDockVisible {
             panel.setFrame(targetFrame, display: true)
+            panel.orderFrontRegardless()
+            OverlaySpaceManager.shared.attach(panel)
             return
         }
 
@@ -242,6 +319,7 @@ public final class DockController: DockContentViewDelegate {
         panel.setFrame(startFrame, display: false)
         panel.alphaValue = 0.0
         panel.orderFrontRegardless()
+        OverlaySpaceManager.shared.attach(panel)
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
@@ -274,6 +352,7 @@ public final class DockController: DockContentViewDelegate {
         }, completionHandler: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.isDockVisible else { return }
+                OverlaySpaceManager.shared.detach(self.panel)
                 self.panel.orderOut(nil)
             }
         })

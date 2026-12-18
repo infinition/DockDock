@@ -16,7 +16,7 @@ public final class DockPanel: NSPanel {
         // Place immediately beneath the native macOS Dock so DockDock slides cleanly from behind it.
         let dockLevel = Int(CGWindowLevelForKey(.dockWindow))
         level = NSWindow.Level(rawValue: max(Int(CGWindowLevelForKey(.floatingWindow)), dockLevel - 1))
-        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         isOpaque = false
         backgroundColor = .clear
         hasShadow = false

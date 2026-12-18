@@ -115,10 +115,15 @@ public final class ScrollGestureEngine {
             cancelAutoHide()
             activateVisibleMonitors()
         } else {
+            lastShownScreen = nil
             cancelAutoHide()
             deactivateVisibleMonitors()
             classifier.clearAccumulatorsPreservingLocks()
         }
+    }
+
+    public func resetGestureState() {
+        classifier.reset()
     }
 
     public func cancelAutoHide() {
@@ -296,7 +301,7 @@ public final class ScrollGestureEngine {
     }
 
     private func isPointerInsideNativeDock(_ point: CGPoint) -> Bool {
-        let screen = lastShownScreen ?? NativeDockGeometry.screen(containing: point)
+        let screen = resolvedScreen(containing: point)
         let metrics = NativeDockGeometry.metrics(for: screen)
         return metrics.scrollTriggerZone.contains(point)
     }
@@ -315,7 +320,7 @@ public final class ScrollGestureEngine {
         if isPointerInsideCustomOrPopover(point) {
             return true
         }
-        let screen = lastShownScreen ?? NativeDockGeometry.screen(containing: point)
+        let screen = resolvedScreen(containing: point)
         let metrics = NativeDockGeometry.metrics(for: screen)
         if metrics.scrollTriggerZone.contains(point) {
             return true
@@ -334,5 +339,12 @@ public final class ScrollGestureEngine {
             }
         }
         return false
+    }
+
+    private func resolvedScreen(containing point: CGPoint) -> NSScreen {
+        if let lastShownScreen, NSScreen.screens.contains(where: { $0 === lastShownScreen }) {
+            return lastShownScreen
+        }
+        return NativeDockGeometry.screen(containing: point)
     }
 }

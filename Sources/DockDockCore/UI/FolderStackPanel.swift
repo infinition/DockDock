@@ -297,6 +297,7 @@ public final class FolderStackPanelController {
 
         panel = win
         win.orderFrontRegardless()
+        OverlaySpaceManager.shared.attach(win)
 
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
@@ -304,9 +305,16 @@ public final class FolderStackPanelController {
         }
     }
 
+    public func reassertVisibilityAfterSpaceChange() {
+        guard let win = panel, win.isVisible else { return }
+        win.orderFrontRegardless()
+        OverlaySpaceManager.shared.attach(win)
+    }
+
     public func dismiss() {
         guard let win = panel else { return }
         panel = nil
+        OverlaySpaceManager.shared.detach(win)
         win.orderOut(nil)
         onDismiss?()
     }
